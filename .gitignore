@@ -1,0 +1,66 @@
+# Build outputs
+build/
+out/
+*.bin
+*.hex
+*.elf
+*.map
+*.o
+*.a
+
+# IDE/Editor
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/c_cpp_properties.json
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Temporary files
+*.tmp
+*.temp
+temp_*
+fix_*.py
+check_*.py
+debug_*.py
+*_analysis.py
+verify_*.py
+remove_*.py
+replace_*.py
+find_*.py
+extract_*.py
+list_*.py
+update_*.py
+build_*.py
+clean_*.py
+deep_*.py
+full_*.py
+
+# Batch scripts (local flash/debug)
+*.bat
+
+# Graphify output
+graphify-out/
+
+# Releases (binary artifacts)
+releases/
+
+# Kilo config
+.kilo/agent-manager.json
+.kilo/command/
+.kilo/agent/
