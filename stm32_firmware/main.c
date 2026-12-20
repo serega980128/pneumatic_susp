@@ -31,11 +31,20 @@ static void iwdg_init(void)
     volatile uint32_t *kr = (volatile uint32_t *)0x40003000u;
     volatile uint32_t *pr = (volatile uint32_t *)0x40003004u;
     volatile uint32_t *rlr = (volatile uint32_t *)0x40003008u;
-    *kr = 0x5555u;  /* unlock */
-    *pr = 2u;       /* /64 -> 500 Hz */
-    *rlr = 2000u;   /* 4 s */
-    *kr = 0xAAAAu;  /* refresh */
-    *kr = 0xCCCCu;  /* start */
+    volatile uint32_t *sr = (volatile uint32_t *)0x4000300Cu;
+    *kr = 0xCCCCu;  /* start: forces LSI on (PVU/RVU never clear before) */
+    /* Default timeout after start is ~0.5 s: retry config until readback confirms */
+    for (uint32_t attempt = 0; attempt < 3u; attempt++) {
+        *kr = 0x5555u;  /* unlock */
+        *pr = 4u;       /* PR=4: /64 -> 32 kHz / 64 = 500 Hz (PR=2 is /16!) */
+        *rlr = 2000u;   /* 2000 / 500 Hz = 4 s */
+        uint32_t t = 200000u;
+        while ((*sr & 3u) != 0u && --t != 0u) { } /* bounded: PVU|RVU */
+        *kr = 0xAAAAu;  /* refresh */
+        if ((*pr & 7u) == 4u && (*rlr & 0xFFFu) == 2000u) {
+            break;
+        }
+    }
 }
 
 int main(void)
@@ -53,12 +62,12 @@ int main(void)
     link_init();
     i2c3_init();
     power_init();
-    adc_current_tare(); /* tare current sense with rails off */
+    adc_init();
+    adc_current_tare(); /* tare current sense with rails off (needs adc_init) */
     settings_init();
     (void)buttons_init();
     (void)valves_init();
     (void)mpu6050_init();
-    adc_init();
     service_init();
     compressor_init();
     control_init();
@@ -74,6 +83,7 @@ int main(void)
     buttons_state_t bs;
     g_btn_a = 0;
     g_btn_b = 0;
+    uint16_t prev_btn_lm = 0xFFFFu;
     uint32_t loop_cnt = 0;
     for (;;) {
         *(volatile uint32_t *)0x40003000u = 0xAAAAu; /* IWDG refresh: loop alive */
@@ -83,6 +93,9 @@ int main(void)
         buzzer_poll();
         fdcan_poll(link_uptime_ms());
         if ((loop_cnt++ % 5u) != 0u) {
+            /* Unsynchronised I_VALVES sample (~2-3 ms) breaks the 200 Hz PWM
+             * phase lock of the 14-20 ms scan and feeds the F1 current monitor. */
+            valves_current_sample(adc_mux_read(10));
             delay_ms(2);
             continue;
         }
@@ -94,9 +107,20 @@ int main(void)
             uint32_t mv = (adc_counts_to_mv(g_adc[8]) * 78u) / 10u;
             g_vcar_mv = (uint16_t)(mv > 65535u ? 65535u : mv);
         }
+        uint16_t lm = 0;
         if (buttons_poll(&bs)) {
-            g_btn_a = bs.raw_a;
-            g_btn_b = bs.raw_b;
+            {
+                /* Telemetry btn = decoded local panel bits (same order as IO BTN_NAMES) */
+                lm = (uint16_t)(((uint16_t)bs.up_fl << 0) | ((uint16_t)bs.dn_fl << 1) |
+                                         ((uint16_t)bs.up_fr << 2) | ((uint16_t)bs.dn_fr << 3) |
+                                         ((uint16_t)bs.up_rl << 4) | ((uint16_t)bs.dn_rl << 5) |
+                                         ((uint16_t)bs.up_rr << 6) | ((uint16_t)bs.dn_rr << 7) |
+                                         ((uint16_t)bs.up_fax << 8) | ((uint16_t)bs.dn_fax << 9) |
+                                         ((uint16_t)bs.up_rax << 10) | ((uint16_t)bs.dn_rax << 11) |
+                                         ((uint16_t)bs.up_all << 12) | ((uint16_t)bs.dn_all << 13));
+                g_btn_a = (uint8_t)lm;
+                g_btn_b = (uint8_t)(lm >> 8);
+            }
             {
                 uint8_t rg = link_remote_gpa();
                 bs.up_fl |= (uint8_t)((rg >> 0) & 1u);
@@ -117,7 +141,18 @@ int main(void)
                     bs.dn_all |= (uint8_t)((rb >> 5) & 1u);
                 }
             }
-            valves_apply_buttons(&bs);
+            uint16_t comb = (uint16_t)(((uint16_t)bs.up_fl << 0) | ((uint16_t)bs.dn_fl << 1) |
+                                       ((uint16_t)bs.up_fr << 2) | ((uint16_t)bs.dn_fr << 3) |
+                                       ((uint16_t)bs.up_rl << 4) | ((uint16_t)bs.dn_rl << 5) |
+                                       ((uint16_t)bs.up_rr << 6) | ((uint16_t)bs.dn_rr << 7) |
+                                       ((uint16_t)bs.up_fax << 8) | ((uint16_t)bs.dn_fax << 9) |
+                                       ((uint16_t)bs.up_rax << 10) | ((uint16_t)bs.dn_rax << 11) |
+                                       ((uint16_t)bs.up_all << 12) | ((uint16_t)bs.dn_all << 13));
+            if (comb != prev_btn_lm) {
+                prev_btn_lm = comb;
+                // VAG: не затирать s_vag_up/dn от control, если кнопки (вкл. remote) не менялись
+                valves_apply_buttons(&bs);
+            }
             uint8_t any = 0;
             const uint8_t *bp = (const uint8_t *)&bs;
             for (uint32_t i = 0; i < 14u; i++) { /* decoded fields only (raw_a/raw_b follow) */
@@ -126,6 +161,7 @@ int main(void)
             (void)any; /* LED1 is owned by the compressor supervisor (F1) */
         }
         sim_poll(link_uptime_ms()); /* virtual bench override (no-op unless enabled) */
+        mpu6050_poll(link_uptime_ms()); /* IMU filter: roll/pitch/|a| at 50 Hz */
         service_poll(link_uptime_ms());
         control_poll(link_uptime_ms(), &bs); /* classic F2 law (dormant until calibrated) */
         pasm_poll(link_uptime_ms());

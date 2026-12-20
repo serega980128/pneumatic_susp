@@ -1,5 +1,6 @@
 #include "buttons.h"
 #include "mcp23017.h"
+#include "link.h"
 
 #define BTN_ADDR 0x20u
 /* MCP23017 pins are pulled up (GPPU); optocoupler output pulls down when pressed.
@@ -13,6 +14,9 @@ uint8_t buttons_init(void)
     uint8_t ok = mcp23017_init(&s_btn, BTN_ADDR, 0xFFu, 0xFFu); /* all inputs */
     ok = (uint8_t)(ok & mcp23017_write_reg(&s_btn, MCP_GPPUA, 0xFFu));
     ok = (uint8_t)(ok & mcp23017_write_reg(&s_btn, MCP_GPPUB, 0xFFu));
+    if (!ok) {
+        link_error_raise(LINK_ERR_I2C_BUS);
+    }
     return ok;
 }
 
@@ -26,6 +30,7 @@ uint8_t buttons_poll(buttons_state_t *out)
 {
     uint8_t a = 0, b = 0;
     if (!mcp23017_read(&s_btn, &a, &b)) {
+        link_error_raise(LINK_ERR_I2C_BUS);
         return 0;
     }
     out->raw_a = a;

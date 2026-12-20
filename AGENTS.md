@@ -1,47 +1,54 @@
-# pneumatic_susp — инструкции проекта
+# pneumatic_susp — общие инструкции проекта
 
 Пневмоподвеска: STM32G431RBT6 (MCU1) + ESP32-S3 (ESP1). Распиновка — `user_files/IO.xlsx`.
 
-## Старт сессии (ОБЯЗАТЕЛЬНО, без подсказок владельца)
+## Маршрутизация по платформам
 
-В начале КАЖДОЙ сессии, до любой работы:
-1. Загрузи скилы инструментом `skill`: `graphify`, `stm32-firmware-structure`, `embedded-architecture`, `embedded-cstyle`, `embedded-driver-design`, `embedded-isr-design`, `embedded-rtos-design`, `embedded-documentation`, `karpathy-guidelines`, `ponytail`. Прочитай файлы `esp32_firmware/.kilo/skill/*/SKILL.md` (esp-flash-boot-confirm, version-bump) — они НЕ зарегистрированы в skill tool.
-2. Прочти этот AGENTS.md целиком (он уже в контексте) и свежий `CHECKPOINT_*.md` в корне проекта — контрольную точку по последней дате. Состояние железа/прошивок бери оттуда и из кода, не из памяти прошлых сессий.
-3. Граф проекта: `graphify-out/graph.json`. Для навигации используй утилиту graphify (`def`/`callers`/`callees`/`outline`/`query`), а не grep по крупным файлам. Протух — перестрой: `graphify extract . --code-only --force`.
-4. Только потом бери задачу. Если задача требует железа (прошивка/чтение COM) — соблюдай правила скилов (esp-flash-boot-confirm) и грабли ниже.
+- **STM32G431 (G4):** `stm32_firmware/AGENTS.md` (и `stm32_bootloader/`).
+- **ESP32-S3 (S3):** `esp32_firmware/AGENTS.md`.
+- Целевой МК определяй по задаче; открывай файлы только целевой платформы. Исключение — задача про UART-протокол между МК: только нужные файлы линка (`stm32_firmware/modules/link/`, `esp32_firmware/components/stm32_flasher/`).
+- Планы и документы: `PLAN_2026-12-17.md` (актуальный), база — `PLAN_2026-12-13.md` (§10/Прил. C — реестр ошибок), `WEB_UI_DESIGN.md`, `CONCEPT_2026-12-18.md`, свежий `CHECKPOINT_*.md`.
 
-## Состояние на 2026-12-17 (кратко; детали — CHECKPOINT_2026-12-17.md)
+## Session bootstrap (обязательно в начале каждой сессии)
 
-- Платформа: STM32 boot (таблица векторов под G431) + A/B слоты; приложение Ф1 + control/calib/service/PASM. ESP **1.11.3** на плате (OTA подтверждён: `/status ver=1.11.3`, `/stm32/diag online:true lost:0`). Веб: **9 вкладок** (Главная, Профили, I/O, Калибровка, HID, CAN, Компрессор, Выходы, Журнал, Система) — работают 7 (Главная, Профили, I/O, Калибровка, HID USB+BLE, Компрессор, Выходы), 2 с бейджем "в разработке" (CAN, Журнал). Индикатор STM32 берётся из `/stm32/diag.online` (не Wi‑Fi). Веб вшит как `EMBED_TXTFILES` (`dashboard.html`/`dashboard.js`) — после правки проверять синтаксис и отдаваемый контент до заливки (см. «Грабли»).
-- **Исправлено 2026-12-17 (веб, v1.11.1→1.11.3):** SyntaxError от дублирующих `updateX()` и `\0` в ответе `/dashboard.js`; `\0` + захардкоженный `window.SID` в отдаваемом HTML; 405 на `GET /stm32/compcfg` и `/stm32/valves` (JS поллил GET, бэкенд был только POST) — добавлены GET-обработчики; незакрытая вкладка `#can` в `dashboard.html` (150 `<div>` / 149 `</div>`), из‑за которой `Компрессор/Выходы/Журнал/Система` оказались вложены внутрь CAN и не отображались (в т.ч. в инкогнито). Залито по OTA 192.168.1.147.
-- **Реализовано сегодня (UI для готового backend):**
-  1. **HID вкладка** — USB HID (статус, маппинг 8 кнопок, пресеты) + BLE HID (скан, коннект, биндинги page/usage→func, capture mode)
-  2. **Компрессор вкладка** — автомат + пороги (T_stop/restart, dry run, ΔP, attempts, run max, cooldown, unload) + моточасы + сброс фолтов (SERVICE)
-  3. **Выходы вкладка** — маппинг 11 функций → MCP23017@0x21 + пресеты Classic/VAG + тест выходов по 500мс (SERVICE)
-- Железо: подключён только датчик высоты C_RR; компрессор/стойки/остальные датчики не подключены — каналы плавают в ~0. `err=32` (LIFT_DROOP, LED4) на нулевых/некалиброванных — ожидаемо до реальной калибровки.
-- План устройства (обновлён 2026-12-17): `PLAN_2026-12-17.md` (диалоговый формат), решения по 6 блокам: `PLAN_2026-12-13.md`, инвентарь/реестр ошибок: `PLAN_2026-12-13.md` §10/Приложение C, веб-дизайн: `WEB_UI_DESIGN.md`.
-- Следующий шаг (живое железо): мастер калибровки на реальных датчиках (factory reset → нули → автоциклы рулеткой → профили → classic), тест Dash IoT по BLE с телефона, тон зуммера на слух, замкнутый контур classic на железе.
-- **Приоритеты UI (backend готов, нет frontend):** CAN (Ф5), Журнал (Ф6). HID/Компрессор/Выходы — ГОТОВЫ.
+1. Загрузи скилы инструментом `skill`: `stm32-firmware-structure`, `embedded-architecture`, `embedded-cstyle`, `embedded-driver-design`, `embedded-isr-design`, `embedded-rtos-design`, `embedded-documentation`, `karpathy-guidelines`, `ponytail`, `embedded-review`. Прочитай файлы `esp32_firmware/.kilo/skill/*/SKILL.md` (esp-flash-boot-confirm, version-bump) — они НЕ зарегистрированы в skill tool. `graphify` не загружай и не активируй без явного разрешения владельца.
+2. Прочитай корневой `AGENTS.md`, `AGENTS.md` целевой платформы, актуальный план `PLAN_2026-12-17.md` и свежий `CHECKPOINT_*.md` (по последней дате). Состояние железа/прошивок бери оттуда и из кода, не из памяти прошлых сессий.
+3. Определи этап (Ф0–Ф6), задачу и целевой МК сессии: STM32G431 (G4) или ESP32-S3 (S3). Только потом бери задачу. Если задача требует железа (прошивка/чтение COM) — соблюдай правила скилов (`esp-flash-boot-confirm`) и грабли в AGENTS.md платформы.
+4. Активируй только MCP, релевантные целевому МК: для G4 — `mcu-docs` + `openocd`; для S3 — `serial` (когда установлен) и CLI `idf.py`/PlatformIO. Нерелевантные MCP не запускай/выключай.
+5. Если задача про UART-протокол между МК — включи `serial` MCP (AI-HIL `serial-mcp-rs`, инструмент `read_serial_log`) и запроси последние 100–200 строк лога, не перечитывая файлы целиком.
+6. Не открывай файлы второй платформы: в сессии G4 не читай `esp32_firmware/**`, в сессии S3 — `stm32_firmware/**` и `stm32_bootloader/**`. Исключение — задача про UART-протокол (см. выше).
+7. `graphify` не запускать и не активировать без явного разрешения владельца; `graphify-out/graph.json` не использовать как обязательный шаг.
+8. Если `ponytail` не активен автоматически — переподключи его в режиме `full`.
 
-## Железо и прошивки
+## Состояние на 2026-12-20 (детали — CHECKPOINT_2026-12-20.md)
 
-- STM32: кастомный IAP-загрузчик 8 КБ @0x08000000 (`stm32_bootloader/`), приложение — A/B слоты по 58 КБ: A @0x08002000, B @0x08010800, в каждом заголовок 512 Б (алигмент VTOR!) + образ 58880 Б макс (`stm32_firmware/`, варианты линкуются под базу слота). Страницы настроек 62/63 @0x0801F000 — вне слотов, OTA их не стирает. Вход в загрузчик — флаг в SRAM по адресу 0x20007000 (значение 0xB00710AD), ставит приложение по команде UPDATE_REQ от ESP. Детали: `CHECKPOINT_2026-12-13.md`, модуль `stm32_bootloader/modules/slots/`.
-- ROM-bootloader STM32 по USART3 (PC10/PC11) в корпусе RBT6 (LQFP64) не работает (AN5094: USART3 только в старших корпусах) — не тратить время на sync-переборы.
-- ESP: ESP-IDF 6.1 (`C:\esp\v6.1.1`), прошивка в `esp32_firmware/`, версия в `CMakeLists.txt` (`PROJECT_VER`).
-- Сборка STM32: CMake/Ninja/gcc из `C:\ST\STM32CubeCLT_1.23.0`.
+- **ESP 1.19.0**, **STM32 51952 Б** ABPK; OTA STM32 через веб-форму (multipart) и raw — работает. BLE: passkey **1234** (SC MITM), pairing-карточка в HID; проверено: DashIoT подключается и присылает виджеты, AB Shutter3 привязан к UP_ALL; BLE UI подключение/привязка через query.
+- **MPU-6050 (блок завершён)**: `mpu6050_poll()` 50 Гц, **EXTI8 PA8** (Data Ready, IRQ ~50–56 Гц, счётчик `mpu_irq`), автокалибровка при старте (нули гироскопа + масштаб акселерометра по 1 g: 0.94→1.00), complementary roll/pitch + `acc_mg`; PONG @179..187, `/stm32/diag` поля `mpu_roll/mpu_pitch/mpu_acc_mg/mpu_online/mpu_valid/mpu_irq`; I/O UI + кнопка калибровки (`POST /stm32/mpu/calib`). Стенд: `online=1, valid=1`, покой roll≈-2.3° pitch≈-3.0° |a|≈1.00 g; наклон ±30° → roll −32.2…+36.4°, pitch −40.1…+24.2°. В контуры/защиты пока не включён; нужна привязка осей к кузову (и 6-поз. калибровка для точности).
+- **VAG-режим**: переключатель Classic/VAG в «Выходах» (сейчас VAG=1); подъём = угол+ресивер(GPB3), спуск = угол+атмосфера(GPB1), накачка = компрессор(GPB2)+пилот(GPB0)+ресивер, разгрузка = пилот+атмосфера 1 с (`0003`). Ручные кнопки/пульт/HID, SIM-растение VAG проверено.
+- **HID USB универсальный**: карта битов на каждое устройство (NVS ключ `VID+PID+хэш дескриптора`), 14 функций (8 углов + FAX/RAX + ALL), живая привязка «зажал кнопку → Привязать» (`/hid/bind/now`, `/hid/unbind`), парсер дескриптора исправлен, пресеты убраны. BLE HID — существующий backend/UI.
+- **Управление/защиты**: тест выходов — слайдеры-тумблеры (SERVICE, `/stm32/valvetest`, TTL); ШИМ 250 Гц/20 шагов, peak 300 мс, hold 70% (85% при RUN компрессора); NTC 85/60 °C с фильтром/прогнозом и пуском только после ≤60 °C; пороги давления компрессора 11/13 бар, dry-run 0.1 бар/20 с; VAG-замер ресивера через GPB3 — on-demand по запросу компрессора; датчик 0.25–4.75 В=0–16 бар (на стенде pz=212, ps=22372, манометр подтвердил 3.17 бар).
+- **Стенд**: `service=1`, `calibrated=0`, `sim=0`, VAG=1, компрессор обесточен, воздух спущен, герметик на утечке ресивера сохнет; подключён USB-геймпад (карта битов заполняется через веб). Стендовые оверрайды (vcar 8 В, peak/hold, SIM) снять перед авто. Инцидент с предохранителем 3 А на `12V_power` — разбор в `PLAN_2026-12-13.md` Прил. C. Не реализовано: автономная подкачка ресивера в VAG для авто (в плане/CHECKPOINT).
 
-## Связь STM32 ↔ ESP
 
-- USART3 (не UART4!), PC10=TX/PC11=RX, AF7, 115200 8N1, FIFOEN включён. На PC10 AF8 (UART4_TX) сигнал на пин не выходит.
-- Кадр: `[0xAA][SEQ][TYPE][LEN][payload][CRC8(SEQ,TYPE,LEN,payload)]`. PING(1)/PONG(2) каждые 500 мс, RTT ~10 мс.
-- Обновление STM32: веб `POST /stm32/upload` (ESP) или файл `stm32.bin` на USB-флешке (ESP USB Host, компонент `usb_msc_ota`); `stm32.bin` — ABPK-пакет из двух вариантов образа (под слоты A/B), собирает `stm32_firmware/tools/make_ota_package.py`. Обновление ESP: веб `POST /upload` или `ota.bin` на флешке.
-- **Как заливать ESP по OTA (проверенный способ, не искать другой):** устройство `http://192.168.1.147/`, логин/пароль `admin`/`admin`.
-  1. Собрать: `powershell -ExecutionPolicy Bypass -NoProfile -Command "& { $env:IDF_PATH='C:\esp\v6.1.1\esp-idf'; $env:IDF_TOOLS_PATH='C:\esp'; . 'C:\esp\v6.1.1\esp-idf\export.ps1' | Out-Null; Set-Location 'Q:\VScode_project\pneumatic_susp\esp32_firmware'; idf.py build }"`. (Прямой `export.ps1` без bypass ломается политикой; `idf.py` вне export не видит env.)
-  2. Перед сборкой при правке веба удалить кеш: `build/dashboard.html.S`, `build/dashboard.js.S` и `.obj` в `build/esp-idf/web_server/` (иначе вшивается старый HTML/JS).
-  3. Проверить версию в бинаре: `python -c "b=open(r'esp32_firmware/build/esp32_firmware.bin','rb').read(); print(b'1.11.X' in b)"`.
-  4. Залить: `curl.exe -s --data "login=admin&password=admin" -c $env:TEMP\pneu.cookies http://192.168.1.147/login -o NUL; curl.exe -s -b $env:TEMP\pneu.cookies -F "file=@esp32_firmware/build/esp32_firmware.bin" http://192.168.1.147/upload` → ответ `OK`.
-  5. Подождать ~10-12 с и проверить: `curl.exe -s --data "login=admin&password=admin" -c $env:TEMP\pneu.cookies http://192.168.1.147/login -o NUL; curl.exe -s -b $env:TEMP\pneu.cookies http://192.168.1.147/status` → `"ver":"..."`, `"online":true`. Если та же версия — OTA мог не переключить слот; поднять `PROJECT_VER` в `esp32_firmware/CMakeLists.txt`.
-  6. Браузер: открыть `http://192.168.1.147/`, Ctrl+F5/инкогнито, проверить Console (нет 404/405/SyntaxError).
+
+Архив состояния на 2026-12-18 — в `CHECKPOINT_2026-12-18.md`.
+
+## Шпаргалка 2026-12-20 (не искать заново)
+
+- **Скилы/агенты:** в `skill`-инструменте НЕТ `embedded-review` и `embedded-guru` — читать напрямую `C:\Users\79026\.agents\skills\<name>\SKILL.md`; `embedded-guru` разрешён владельцем, как и `graphify` (2026-12-20). Проектные скилы сверх списка: `esp-flash-boot-confirm`, `version-bump` (`esp32_firmware/.kilo/skill/`), `always-russian`, `web-ui-check-agents` (`.kilo/skill/`). Свежий статус — `CHECKPOINT_2026-12-20.md`.
+- **Сборка ESP:** `$env:IDF_PATH='C:\esp\v6.1.1\esp-idf'; $env:IDF_TOOLS_PATH='C:\Users\79026\.espressif'` (НЕ `C:\esp` — export.ps1 падает без python_env), затем `. 'C:\esp\v6.1.1\esp-idf\export.ps1'`, `idf.py build`. После правки веба удалить `build/dashboard.html.S`, `build/dashboard.js.S` и `build/esp-idf/web_server/*.obj`. Сборка STM32 — PATH из `stm32_firmware/AGENTS.md` (`C:\ST\STM32CubeCLT_1.23.0\...`), `cmake --build stm32_firmware/build`; ABPK `stm32_firmware/build/stm32.bin`.
+- **OTA/API:** устройство `http://192.168.1.147/`, admin/admin, cookie `-c $env:TEMP\pneu.cookies` (`--data "login=admin&password=admin" .../login`). ESP: `-F file=@esp32_firmware/build/esp32_firmware.bin .../upload` → `OK`. STM32: `-F file=@stm32_firmware/build/stm32.bin .../stm32/upload` (multipart и raw, ESP 1.14.7+). Полезные endpoints: `/status`, `/stm32/diag`, `/stm32/calib`, `/stm32/compcfg`, `/stm32/valves` (GET/POST), `/stm32/valvetest?mask=HEX` (SERVICE, TTL 3 с), `/stm32/vag` (GET/POST), `/stm32/mpu/calib` (POST), `/hid` + `/hid/bind/now` + `/hid/unbind`, `/bt` (GET) + `/bt/toggle` (POST body on=1), `/bt/pair`, `/bt/pair/cancel`, `/bt/hid/scan|list|connect?addr=..&type=..|state|bindings|bind/arm?func=..|bind/del?func=..`.
+- **Быстрые факты по железу:** нетлист/пины — `user_files/Electronically_Controlled_Air_Suspension.net`, `user_files/IO_dump.txt`, `user_files/IO.xlsx`. VAG-разводка: углы `UP_*`=GPA0/2/4/6, ресивер GPB3=`EXIT_AIR_VAG`, атмосфера GPB1=`EXIT_AIR_EXTERNAL`, пилот GPB0=`RESERVED`, реле GPB2=`COMPRESSOR_ON`; подъём=угол+GPB3, спуск=угол+GPB1, накачка=компрессор(GPB2)+GPB0+GPB3, разгрузка=GPB0+GPB1 1 с (`0003`). Датчик давления VAG (X16, один на галерею): 0.25–4.75 В = 0–16 бар, делитель 5.6к/10к (`raw=795.45·V`), дефолты 199/22372, стенд 212/22372; ресивер мерить только открыв GPB3+пауза+`adc[12]`+закрыть (сейчас on-demand по запросу компрессора, в RUN/открытом ресивере — живой). MPU-6050: I2C 0x68 на I2C3 (с MCP), `MPU_INT→PA8` (EXTI8, IRQ 23 `EXTI5_9_IRQHandler`), `mpu_*` в `/stm32/diag`; кнопки — `MCP23017 @0x20`, `INTA→PB3` (EXTI3, R54 10к↑) — для STANDBY нужен `IOCON.MIRROR=1` + EXTI3. `12V_power` через U10 питает все катушки — предохранитель 3 А мал (≥5–10 А slow).
+- **Текущие стендовые настройки/оверрайды:** `service=1, calibrated=0, sim=0, VAG=1`; `vcar` 8.0/7.8 В (вернуть 12/11.8 перед авто); ШИМ клапанов 250 Гц/20 шагов, peak 300 мс, hold 70% (85% в RUN компрессора); OVC 0.9 А Classic / 1.8 А VAG; NTC 85/60 °C + фильтр/прогноз и пуск только ≤60 °C; пороги компрессора 11/13 бар, dry-run 0.1 бар/20 с. BLE: passkey **1234** (SC MITM), pairing-карточка в HID; USB HID: 14 функций, карта per-device (NVS ключ = VID+PID+хэш дескриптора), привязка «зажал кнопку → Привязать». MPU-6050: EXTI Data Ready ~50 Гц, автокалибровка (нули гироскопа + масштаб 1 g), наклон проверен.
+- **Граф и бекап:** `C:\Espressif\tools\python\Scripts\graphify.exe update .` (кодовый AST; доки — отдельный semantic-прогон), `graphify-out/graph.json`. Снапшот: `releases/2026-12-20_mpu_ble_vag/` (ESP 1.19.0, STM32 ABPK 51952 Б, recovery, README с SHA256/конфигом). Стенд: герметик на утечке ресивера, компрессор обесточен, воздух стравлен, USB-геймпад подключён.
+
+## Связь STM32 ↔ ESP (общий UART-протокол)
+
+- **Физика:** USART3 (не UART4!), `PC10=TX` (AF7) → R44 22 Ом → ESP `IO1` (UART1_RX); `PC11=RX` (AF7) ← R83 22 Ом ← ESP `IO2` (UART1_TX). 115200 8N1, FIFOEN включён. На PC10 AF8 (UART4_TX) сигнал на пин не выходит. ESP: UART0 (консоль) — 115200 8N1; UART1 (линк) — IO1 RX / IO2 TX, 115200 8N1; UART2 (RS485, отложено) — IO17 TX / IO18 RX.
+- **Инициатор:** ESP32 (`link_task` в `esp32_firmware/components/stm32_flasher/stm32_flasher.c`) шлёт PING (TYPE=1) каждые 500 мс; STM32 отвечает PONG (TYPE=2). В том же 500-мс цикле ESP шлёт BUTTONS (0x21) и VALVES (0x20).
+- **Кадр:** `[0xAA][SEQ][TYPE][LEN][payload][CRC8]`. CRC-8: полином `0x07`, init `0x00`, по `SEQ,TYPE,LEN,payload`. `LEN` — 1 байт, ≤240; буфер STM32 `s_payload_buf[240]`, ESP `s_fl_pl[240]`; одна страница журнала ≤7 записей (1+7×32=225 Б); длинные ответы резать/пагинировать. ESP-фреймы включают CRC всегда (`f[5]`/`f[4]`), для len=0: `crc8_up(link_crc8(seq,type),0)`.
+- **Таймауты/синхронизация:** STM32 сбрасывает парсер в HEAD при паузе >50 мс между байтами; ESP ждёт PONG 300 мс; `online=false`, если нет успешного PONG >2000 мс (PING каждые 500 мс); RTT ~10 мс; `journal_pull` — таймаут 300 мс. PONG — 179 Б (см. Ф1).
+- **Обновление STM32:** веб `POST /stm32/upload` (ESP) или файл `stm32.bin` на USB-флешке (ESP USB Host, компонент `usb_msc_ota`); `stm32.bin` — ABPK-пакет из двух вариантов образа (под слоты A/B), собирает `stm32_firmware/tools/make_ota_package.py`. Обновление ESP: веб `POST /upload` или `ota.bin` на флешке.
 
 ## Лампы (панельные, снаружи корпуса)
 
@@ -55,33 +62,11 @@
 
 **ПРАВИЛО:** любая новая ошибка в коде обязана попасть в эту систему: на STM32 — новый бит `LINK_ERR_*` в `modules/link/link.c` + вызов `link_error_raise()` в источнике ошибки (единая точка — `led3_update`); на ESP — error-blink компонента `usb_msc_ota`/своей подсистемы. Не изобретать отдельные индикаторы мимо этой таблицы.
 
-## Грабли (уже наступили, не повторять)
-
-- RCC G431: AHB2ENR=0x4002104C, APB1ENR1=0x40021058; GPIOC=0x48000800.
-- RTC_BASE=0x40002800, BKP0R=+0x100 (флаг переноса данных через reset там не понадобился — используется SRAM).
-- ESP tick 100 Гц: все таймауты только через `pdMS_TO_TICKS`.
-- ESP httpd: `httpd_req_get_url_query_str` второй раз в хендлере молча не работает, если первый вызов (check_auth за sid) уже забрал query с длинным sid — парсинг пропускается, применяются дефолты. JS STM32-запросы ходить ТОЛЬКО по cookie (без withSid), иначе кнопки/клапаны из браузера молча мертвы (поймано 2026-12-13 на PASM-слайдерах).
-- Веб-морда вшита как `EMBED_TXTFILES` (`dashboard.html`, `dashboard.js`) и отдаётся из `web_server.c` чанками. Ошибка в JS/HTML даёт молчалую поломку UI при живом API/линке.
-  - **Синтаксис JS:** после правки проверять (`node --check`/CDP compile; если Node нет — `python -c "open(...).read()"` не ловит JS, нужен реальный парсер). Не оставлять дублирующиеся объявления `function/async function` с тем же именем — JS падает с SyntaxError, весь UI мёртв.
-  - **Null-терминатор `EMBED_TXTFILES`:** при отправке обязательно `len = end-start-1` (и для JS, и для HTML). Иначе `\0` уходит в ответ и браузер ловит `SyntaxError: Invalid or unexpected token` на последнем символе (поймано 2026-12-17 на `/dashboard.js`).
-  - **Не хардкодить `window.SID` в исходник HTML.** SID инжектится в `send_dashboard()`; захардкоженный SID в файле остаётся в ответе и даёт дубль.
-  - **Структура HTML:** каждая вкладка — `<div id="..." class="tabpane">...</div>` закрыта ДО следующей вкладки. Незакрытый `<div>` прячет все последующие вкладки внутрь предыдущей (поймано 2026-12-17: незакрытый `#can` спрятал `Компрессор/Выходы/Журнал/Система`, в т.ч. в инкогнито). После правки проверять баланс `<div>/< /div>` и что `id="system"` на верхнем уровне.
-  - **Метод/формат endpoint:** JS использует `fetchStm32()` (GET) для опроса и POST для действий. Для каждого endpoint, который UI поллит, должен существовать GET-обработчик; при добавлении нового endpoint — регистрировать и GET, и POST при необходимости (поймано 2026-12-17: `/stm32/compcfg`, `/stm32/valves` были только POST → 405 в консоли).
-  - **Кеш сборки:** CMake может не пересобрать `dashboard.html.S`/`.obj` после правки HTML. Перед OTA-сборкой при изменении веба удалять `build/dashboard.html.S`, `build/dashboard.js.S` и соответствующие `.obj` в `build/esp-idf/web_server/`.
-  - **Источник истины статуса STM32 в UI** — `/stm32/diag.online` (линк), не Wi‑Fi `/status.online`. Не сбрасывать значения, которые приходят из другого поллера.
-  - **Cookie-only:** JS STM32-запросы ходят только по cookie (`credentials:'include'`), без sid в query (см. граблю про `httpd_req_get_url_query_str`).
-- Сборки ESP: всегда проверять вывод на FAILED/error (обрезка хвоста прячет ошибку; `ninja` может упасть с «file in use», но бинарь уже пересобран — проверить mtime/версию). После сборки сверять версию в бинаре (`strings/py` на `PROJECT_VER`) и что бинарь реально новый. После OTA сверять `/status ver=...` и логи консоли браузера (Ctrl+F5 / инкогнито для исключения кеша).
-- Номера IRQ сверять по CMSIS/RM, а не по памяти и не по файлу startup: наш startup был от другого варианта G4 — таблица от IRQ47 сдвинута на +3 (LPDMA1/FMC/ADC3/SAI1), TIM6_DAC стоял на позиции 73 вместо 70 (аппаратный IRQ54) — зуммер молчал. Таблицы обоих startup исправлены 2026-12-14 под G431 CMSIS (IRQ47–63: reserved/LPTIM1/SPI3/UART4/TIM6_DAC@54/TIM7/DMA2/UCPD1); таблицы обоих startup исправлены и загрузчик перепрошит в железе 2026-12-14 (проверено: приложение грузится через новый загрузчик, линк жив).
-- R83 (PC10→ESP) — пайка критична, замер по пэдам не показывает холодный контакт.
-- ST-Link для STM32 надёжен в UR-режиме (нужен провод NRST).
-- Мультиплексор U6 (CD74HC4067) — входы напрямую на 5 В при Vcc=3,3 В не коротить: вероятная причина гибели чипа 2026-12-12 (I0 мёртв, при sel12/sel13 открываются оба I12+I13). На новом чипе входы тестировать только через резистор/делитель.
-
-
 ## Режимы, память, безопасность (решения владельца, 2026-12-11)
 
 - **Питание:** плата всегда под бортсетью; ионистор держит backup-домен (RTC BKP) при снятии/просадке питания. Холодный старт (backup пуст) — дефолты + самопроверка + запрет работы без калибровок. Горячий (backup валиден / тёплый reset) — восстановление профиля и состояния из backup, сокращённая проверка.
 - **Backup хранит всё:** калибровки, профили, состояние, аварийные флаги/журнал. Мастер-копия настроек — STM32 (BKP + страницы flash с CRC); ESP — зеркало для UI.
-- **Заглушенность авто:** по напряжению бортсети (ADC_U_BAT) и/или CAN. Пороги: запретy исполнительной логики ниже 10 В (просадка стартера), компрессор только выше 12 В.
+- **Заглушенность авто:** по напряжению бортсети (ADC_U_BAT) и/или CAN. Пороги: запрет исполнительной логики ниже 10 В (просадка стартера), компрессор только выше 12 В.
 - **Fail-safe:** по WABCO-категориям (решение 2026-12-13, блок 6 плана): Cat I — полный стоп; Cat II — авто и компрессор стоп, но физическое ручное управление с пульта живо; minor — ограниченная работа. Базово при ошибке клапаны закрываются (удержание), компрессор останавливается.
 - **Компрессор:** физический предохранительный клапан есть; тепловая защита (LED1 compr_heat), отсечка по давлению, запрет сухого хода.
 - **Ручное управление:** физический пульт на MCP23017 (io.xlsx) должен работать всегда, в обход ESP/веба.
@@ -89,10 +74,6 @@
 - **Профили:** высоты + давления + отклик + функции. Выбор: веб и автоматически по скорости. Калибровка: высоты по углам + нули давления.
 - **OTA STM32:** A/B реализована 2026-12-13 (boot 8K + два слота по 58K: 60K недостижимы вместе со страницами настроек в 128K; пишется неактивный, заголовок слота коммитится последним, при сбое CRC/векторов — откат на другой слот). Откат по «здоровью» приложения не реализован (только валидность образа).
 - **Правило ламп:** любая новая ошибка → бит `LINK_ERR_*` + `link_error_raise()` (STM32) / error-blink (ESP) в источнике. См. таблицу ламп выше.
-
-
-## Детали реализации (подтверждены владельцем, 2026-12-11)
-
 - **STANDBY:** STM32 спит до пробуждения (EXTI кнопок MCP23017, UART от ESP, рост напряжения). Wake-on-CAN — позже, когда CAN будет подключён к авто (сейчас CAN может быть не подключён).
 - **SW1 (ESP IO9):** удержание сбрасывает логин/пароль веб-морды и сетевые настройки платы (адреса/SSID) к заводским.
 - **Калибровка:** с веба, пошаговый сценарий (ESP ведёт, STM32 пишет в backup/flash).
@@ -101,13 +82,16 @@
 - **Flash STM32 (принято):** boot 8K + slotA 58K + slotB 58K + страницы настроек с CRC в конце; OTA пишет неактивный слот, откат при невалидном образе (CRC/векторы). Реализовано 2026-12-13, см. `CHECKPOINT_2026-12-13.md`.
 - **RS485/HMI (ESP UART2):** не реализуем пока (отложено).
 - **Тактирование STM32:** пока HSI 16 МГц «по факту» (кварц 8 МГц на плате есть, переход на HSE/PLL — по необходимости).
-- ST-Link: фоновый OpenOCD (GDB) эксклюзивно держит пробу по USB — CubeProgrammer получает DEV_CONNECT_ERR/access, пока сервер жив. Перед прошивкой останавливать все openocd (`Get-Process openocd`, background_process stop). Диагноз «ESP держит NRST» оказался ложным — сначала проверять процессы на ПК.
-- RCC G431 проверено по libopencm3/CMSIS: I2C3EN = APB1ENR1 бит30 (бит22 = I2C2!), I2C3_BASE=0x40007800, RXDR=+0x24, TXDR=+0x28. Базы/биты не по памяти — сверяться с хидером.
-- I2C-шина: ведомый (MCP23017/MPU) после сброса MCU посреди транзакции может зависнуть, держа шину; без recovery цикл встаёт навсегда. Bit-bang I2C: короткий SCL-таймаут + 9-клок recovery при ошибке; кнопк polling троттлится, клапаны пишутся только при изменении, IWDG 4 с страхует от зависания цикла.
 
-- **Контрольная точка 2026-12-11:** `CHECKPOINT_2026-12-11.md` (что работает, как шить/читать, грабли, хвост работ) + снапшот образов `releases/2026-12-11_working/`.
-- **Мультиплексор U6 повреждён (2026-12-12), новый заказан:** I0 мёртв; стоит бодж владельца пин 9→18 (нога 18 поднята с GNDA) и remap `sel=13` для ch0 в `stm32_firmware/modules/adc/adc.c:81` (активен в залитой прошивке). Симптом: X7/X16 дёргают оба C_FR и P_RESEIVER, X9 — только C_FL; КЗ 18–19 нет, маппинг в коде везде тождественный — гипотеза: внутри чипа sel12/sel13 открывают оба I12+I13. STM32 все прочие каналы видит. После замены чипа: убрать перемычку, вернуть `sel = ch`, перепрошить, проверить X7/X16 по отдельности. Детали: `CHECKPOINT_2026-12-12.md`.
-- GDB inferior-вызовы функций (`call`) могут оставить PRIMASK=1 после detach: SysTick мёртв, s_ms заморожен, ресинк парсера и LED-логика по времени дохнут при живой связи. Предпочитать halt+read/poke; после вызовов проверять $primask=0. Страховка в коде: `cpsie i` в начале link_poll.
-- **JS в веб-морде: дублирующиеся объявления функций ломают парсинг** (2026-12-17). В `dashboard.js` были два блока `async function updateX()` — первый с реализацией, второй пустой (`/* уже есть выше */`). Node/браузер выдают `SyntaxError: Invalid or unexpected token`. При правках JS не оставлять заглушки с теми же именами — либо удалять, либо переименовывать. После правки: `python -c "import py_compile; py_compile.compile('dashboard.js', doraise=True)"` или `node --check` (если есть Node).
-- **JS вшит в C-строку: null terminator попадает в ответ** (2026-12-17). `EMBED_TXTFILES` кладёт `\0` в конец секции. `dashboard_js_handler` слал весь размер `dashboard_js_end - dashboard_js_start`, включая `\0`. Браузер парсил `setInterval(updateIO, 1000);\x00` и падал с `SyntaxError: Invalid or unexpected token` на последнем символе. Фикс: вычитать 1 от длины (`js_len = dashboard_js_end - dashboard_js_start - 1`). После ЛЮБОЙ правки JS: проверить, что отдаёт `/dashboard.js` (нет `\x00` в конце).
-- **Веб UI аудит 2026-12-17**: 9 табов в HTML, 5 без JS (CAN, Компрессор, Выходы, Журнал, Система). HID таб есть в HTML, но нет панели `id="hid"` и нет JS. Backend для HID готов (`/hid/*`, `/bt/hid/*`). Компрессор backend `/stm32/compcfg` готов, нет JS. Выходы backend `/stm32/valves`, `/stm32/pasm*`, `/stm32/vag` готовы, нет JS. Журнал backend `/stm32/journal*` готов, нет JS. Перед работой с вебом — прогонять `python deep_analysis.py` для свежей картины backend/frontend разрыва.
+## Запретные зоны (дополнено 2026-12-20)
+
+- Не редактировать вручную `esp32_firmware/sdkconfig` и `sdkconfig.defaults` (только `idf.py menuconfig`/осознанное согласованное изменение), не править `startup_*.s` обеих платформ и содержимое `build/`/`build/esp-idf/` вручную.
+- Не выполнять массовое стирание Flash (`erase_flash`, `--erase-all`, chip erase, STM32 mass erase); прошивать только целевой образ/слот.
+- Не менять Option Bytes G4 (RDP, BOR, nBOOT, WDG и т.п.) — только чтение.
+- Не считать `build/` источником истины и не коммитить артефакты.
+
+## Индекс платформенных файлов
+
+- `stm32_firmware/AGENTS.md` — G4: пины/SWD, тактирование, сборка/прошивка STM32, IAP A/B, грабли STM32 (BKP SRAM, IWDG, FDCAN, PC5, U6, CubeProgrammer, GDB).
+- `esp32_firmware/AGENTS.md` — S3: ESP-IDF 6.1, пины/UART, сборка/OTA ESP, грабли веба/httpd/JS/EMBED/сборки.
+- `CHECKPOINT_2026-12-11.md` — контрольная точка + снапшот образов `releases/2026-12-11_working/`.

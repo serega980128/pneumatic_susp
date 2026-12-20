@@ -1,0 +1,16 @@
+{
+  "folders": [
+    {
+      "path": "stm32_firmware",
+      "name": "STM32 G4 firmware"
+    },
+    {
+      "path": "stm32_bootloader",
+      "name": "STM32 bootloader"
+    }
+  ],
+  "settings": {
+    "chat.useAgentsMdFile": true,
+    "cmake.sourceDirectory": "Q:/VScode_project/pneumatic_susp/stm32_firmware"
+  }
+}

@@ -34,11 +34,19 @@ uint8_t valves_eff_a(void);
 uint8_t valves_eff_b(void);
 void valves_poll(void); /* periodic flush so supervisor-driven GPB1..3 propagate */
 uint8_t valves_remote_comp_request(void); /* fresh web COMP bit (remote GPB2) */
+/* SERVICE output test overlay: raw MCP masks (GPA bits 0..7, GPB bits 0..7). */
+void valves_test_set(uint8_t gpa, uint8_t gpb);
+/* VAG: cached receiver pressure sampled by opening GPB3 + settle + ADC read. */
+uint8_t valves_vag_rx_valid(void);
+uint16_t valves_vag_rx_raw(void);
+uint8_t valves_vag_rx_sampling(void);
 
 /* VAG mode API */
 void valves_vag_set(vag_valve_t v, uint8_t on);
 void valves_vag_all_off(void);
-void valves_pwm_peak_hold_init(void); /* PC5 TIM3_CH2 for BTS6143D rail */
+void valves_pwm_peak_hold_init(void); /* PC5 software PWM (TIM7 ISR) for BTS6143D rail */
 void valves_pwm_peak_hold_poll(void); /* manages 100% pull window + hold duty */
+uint16_t valves_avg_current_ma(void); /* filtered I_VALVES average, mA */
+void valves_current_sample(uint16_t raw_counts); /* raw mux ch10 sample hook */
 
 #endif

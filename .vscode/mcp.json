@@ -1,0 +1,30 @@
+{
+  "servers": {
+    "mcu-docs": {
+      "type": "stdio",
+      "command": "C:\\Users\\79026\\.local\\mcp\\venv\\Scripts\\mcu-docs-mcp.exe",
+      "args": [
+        "--workspace",
+        "Q:\\VScode_project\\pneumatic_susp\\stm32_firmware",
+        "--data-dir",
+        "C:\\Users\\79026\\.local\\mcp\\mcu-docs-data"
+      ]
+    },
+    "openocd": {
+      "type": "stdio",
+      "command": "C:\\Users\\79026\\.local\\mcp\\venv\\Scripts\\openocd-mcp.exe",
+      "env": {
+        "OPENOCD_BIN": "C:\\Espressif\\tools\\openocd-esp32\\v0.12.0-esp32-20260831\\openocd-esp32\\bin\\openocd.exe",
+        "OPENOCD_SCRIPTS": "C:\\Espressif\\tools\\openocd-esp32\\v0.12.0-esp32-20260831\\openocd-esp32\\share\\openocd\\scripts",
+        "OPENOCD_MCP_CONFIG": "Q:\\VScode_project\\pneumatic_susp\\stm32_firmware\\openocd-mcp.json"
+      }
+    },
+    "serial": {
+      "type": "stdio",
+      "command": "C:\\Users\\79026\\.local\\mcp\\ai-hil-mcp\\target\\release\\serial-mcp-rs.exe",
+      "env": {
+        "SERIAL_MCP_CONFIG": "Q:\\VScode_project\\pneumatic_susp\\esp32_firmware\\ai-hil-devices.toml"
+      }
+    }
+  }
+}

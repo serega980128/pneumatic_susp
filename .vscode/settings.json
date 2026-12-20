@@ -1,4 +1,5 @@
 {
+    "chat.useAgentsMdFile": true,
     "cmake.sourceDirectory": "Q:/VScode_project/pneumatic_susp/esp32_firmware",
     "idf.currentSetup": "C:\\esp\\v6.1.1\\esp-idf",
     "idf.port": "COM8",

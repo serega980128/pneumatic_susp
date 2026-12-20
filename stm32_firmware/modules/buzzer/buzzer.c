@@ -33,6 +33,14 @@ static uint8_t s_phase;
 static uint32_t s_off_at_ms;
 static uint16_t s_freq_hz = BZ_FREQ_DEFAULT_HZ;
 
+/* F1: error chime pattern — 3 beeps on new LINK_ERR_* bits (manual tone wins) */
+#define BZ_PAT_ON_MS   120u
+#define BZ_PAT_OFF_MS  140u
+#define BZ_PAT_BEEPS   3u
+static uint32_t s_err_last;
+static uint8_t s_pat_phase; /* 0=idle, 1=on, 2=off, 3=on, 4=off, 5=on, 6=done */
+static uint32_t s_pat_next_ms;
+
 static void bz_tone_start(void)
 {
     s_phase = 0;
@@ -90,6 +98,7 @@ void buzzer_set_tone(uint8_t on, uint16_t freq_hz)
     if (freq_hz >= 500u && freq_hz <= 8000u) {
         s_freq_hz = freq_hz;
     }
+    s_pat_phase = 0; /* manual tone cancels error pattern */
     s_on = on ? 1u : 0u;
     if (s_on) {
         bz_tone_start();
@@ -106,8 +115,35 @@ uint8_t buzzer_is_on(void)
 
 void buzzer_poll(void)
 {
-    if (s_on && (int32_t)(link_uptime_ms() - s_off_at_ms) >= 0) {
+    uint32_t now = link_uptime_ms();
+    if (s_on && (int32_t)(now - s_off_at_ms) >= 0) {
         s_on = 0;
         bz_tone_stop();
+    }
+
+    /* New error bit -> 3-beep chime. */
+    uint32_t em = link_error_mask();
+    uint32_t new_bits = em & ~s_err_last;
+    s_err_last = em;
+    if (new_bits != 0u && !s_on && s_pat_phase == 0u) {
+        s_pat_phase = 1u;
+        bz_tone_start();
+        s_pat_next_ms = now + BZ_PAT_ON_MS;
+    }
+    if (s_pat_phase != 0u && !s_on) {
+        if ((int32_t)(now - s_pat_next_ms) >= 0) {
+            if ((s_pat_phase & 1u) != 0u) { /* was ON -> go OFF */
+                bz_tone_stop();
+                s_pat_phase++;
+                s_pat_next_ms = now + BZ_PAT_OFF_MS;
+                if (s_pat_phase >= (uint8_t)(BZ_PAT_BEEPS * 2u)) {
+                    s_pat_phase = 0u;
+                }
+            } else { /* was OFF -> next beep */
+                bz_tone_start();
+                s_pat_phase++;
+                s_pat_next_ms = now + BZ_PAT_ON_MS;
+            }
+        }
     }
 }

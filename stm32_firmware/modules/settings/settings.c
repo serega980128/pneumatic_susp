@@ -1,4 +1,6 @@
 #include "settings.h"
+#include "journal.h"
+#include "link.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -21,6 +23,14 @@
 #define PAGE1_NUM    63u
 #define SET_MAGIC    0x53544131u /* "STA1" */
 #define SET_VERSION  2u
+
+/* VAG valve-block pressure sensor (built-in, X16): 0.25..4.75 V = 0..16 bar
+ * gauge, ratiometric 5 V. Input divider R27 5.6k / R30 10k -> 0.641:
+ * raw = Vsens * 0.641 * 4095 / 3.3 = 795.45 * Vsens.
+ * 0 bar -> 0.25 V -> 199 counts; 16 bar -> 4.75 V -> 3778 counts;
+ * scale_x100 = (3778 - 199) / 16 * 100 = 22369 (exact 22372). */
+#define VAG_RX_PRESSURE_ZERO_RAW   (199u)
+#define VAG_RX_PRESSURE_SCALE_X100 (22372u)
 
 /* Pre-v2 layout, kept only to migrate v1 pages (raw ranges + comp temp). */
 typedef struct {
@@ -147,8 +157,8 @@ static void settings_defaults(settings_t *s)
     s->ctrl_deadband_mm = 5;
     s->svc_offset_mm = 0;
     s->ctrl_ramp_mm_s = 12;
-    s->press_zero_rx = 0;
-    s->press_scale_rx = 100;
+    s->press_zero_rx = VAG_RX_PRESSURE_ZERO_RAW;
+    s->press_scale_rx = VAG_RX_PRESSURE_SCALE_X100;
     for (int p = 0; p < 4; p++) {
         for (int c = 0; c < 4; c++) {
             s->prof_pasm_duty[p][c] = 50; /* mid duty default */
@@ -156,8 +166,8 @@ static void settings_defaults(settings_t *s)
     }
     s->ctrl_flags = 0; /* VAG mode off by default */
     s->power_cycles = 0;
-    s->reserved[0] = 1000u; /* comp temp stop 100.0 C */
-    s->reserved[1] = 800u;  /* comp temp restart 80.0 C */
+    s->reserved[0] = 850u;  /* comp temp stop 85.0 C */
+    s->reserved[1] = 600u;  /* comp temp restart 60.0 C */
     /* Speed thresholds for auto-profile switching (km/h) */
     s->reserved[SPD_THR_LO_NORMAL_UP]    = 10; /* LOW -> NORMAL */
     s->reserved[SPD_THR_LO_NORMAL_DN]    = 5;  /* NORMAL -> LOW */
@@ -231,13 +241,18 @@ void settings_init(void)
     } else if (settings_migrate_v1()) {
         return; /* migrated in RAM and already saved as v2 */
     } else {
+        /* Both pages invalid. First blank boot is normal, but if either page has
+         * non-blank content, settings CRC is corrupted -> Cat II fault. */
+        if (p0->magic != 0xFFFFFFFFu || p1->magic != 0xFFFFFFFFu) {
+            link_error_raise(LINK_ERR_SETTINGS);
+        }
         settings_defaults(&s_set);
         return;
     }
     s_set.power_cycles++;
     if (s_set.reserved[0] == 0u) { /* pre-F1 pages: fill comp temp defaults */
-        s_set.reserved[0] = 1000u;
-        s_set.reserved[1] = 800u;
+        s_set.reserved[0] = 850u;
+        s_set.reserved[1] = 600u;
     }
 }
 
@@ -295,6 +310,7 @@ void settings_factory_reset(void)
 {
     settings_defaults(&s_set);
     (void)settings_save();
+    journal_log(JEV_FACTORY_RESET, 0xFFu, 0u, 0u, 0u, 0u);
 }
 
 uint8_t settings_calib_corner_valid(uint8_t corner)
@@ -320,9 +336,14 @@ void settings_calib_set_point(uint8_t corner, uint8_t point, uint16_t raw, int16
         s_set.height_max[corner] = raw;
         s_set.calib_mm_max[corner] = mm;
     }
+    uint8_t was_cal = s_set.calibrated;
     s_set.calib_valid |= (uint16_t)(1u << (corner * 3u + point));
     s_set.calibrated = ((s_set.calib_valid & 0x0FFFu) == 0x0FFFu) ? 1u : 0u;
     (void)settings_save();
+    journal_log(JEV_CALIB_POINT, corner, point, raw, (uint16_t)mm, s_set.calib_valid);
+    if (!was_cal && s_set.calibrated) {
+        journal_log(JEV_CALIB_COMPLETE, 0xFFu, s_set.calib_valid, 0u, 0u, 0u);
+    }
 }
 
 void settings_set_press(uint8_t idx, uint16_t zero, uint16_t scale_x100)
@@ -351,8 +372,10 @@ uint8_t settings_set_active_profile(uint8_t profile)
     if (profile > 3u || s_set.active_profile == profile) {
         return 0;
     }
+    uint8_t old_p = s_set.active_profile;
     s_set.active_profile = profile;
     (void)settings_save();
+    journal_log(JEV_PROFILE_CHANGE, 0xFFu, old_p, profile, 0u, 0u);
     return 1;
 }
 
@@ -432,6 +455,7 @@ void settings_set_vag_mode(uint8_t on)
     }
     s_set.ctrl_flags = v;
     (void)settings_save();
+    journal_log(on ? JEV_VAG_MODE_ON : JEV_VAG_MODE_OFF, 0xFFu, 0u, 0u, 0u, 0u);
 }
 
 uint8_t settings_vag_mode(void)

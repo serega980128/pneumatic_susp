@@ -4,14 +4,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Event journal (F6): ring buffer in STM32 BKP domain (retained SRAM).
+/* Event journal (F6): ring buffer in STM32 CCM SRAM (CPU-only, survives warm
+ * reset; STM32G431 has no backup SRAM at 0x40002C00 - that address bus-faults).
  * No flash wear on normal operation. Critical events flushed to flash pages 62/63.
- * Format: 32 bytes per entry, 128 entries = 4 KB (fits in BKP SRAM).
+ * Format: 32 bytes per entry, 127 entries = 4064 B (+4 B header fits 4 KB).
  * ESP32 mirrors to LittleFS for long-term storage. */
 
-#define JOURNAL_MAX_ENTRIES   128u
+#define JOURNAL_MAX_ENTRIES   127u  /* 4 B header + 127*32 fits in 4 KB */
 #define JOURNAL_ENTRY_SIZE    32u
-#define JOURNAL_BKP_SRAM_BASE (0x40002C00u)  /* STM32G4 BKP SRAM 4 KB at 0x40002C00 */
+#define JOURNAL_BKP_SRAM_BASE (0x10000000u)  /* STM32G431 CCM SRAM 10 KB at 0x10000000 */
 
 /* Event codes (extend LINK_ERR_*) */
 typedef enum {
@@ -82,7 +83,7 @@ void journal_init(void);                    /* restore from BKP SRAM, verify CRC
 void journal_log(journal_event_t ev,
                  uint8_t corner,
                  uint16_t d0, uint16_t d1, uint16_t d2, uint16_t d3); /* auto CRC */
-uint8_t journal_get_entries(journal_entry_t *out, uint8_t max);      /* newest first */
+uint8_t journal_get_entries(journal_entry_t *out, uint8_t max, uint8_t offset); /* newest first */
 uint8_t journal_count(void);
 void journal_clear(void);                   /* clear BKP SRAM (SERVICE only) */
 bool journal_flush_to_flash(void);          /* write critical page to flash p62/63 */

@@ -27,26 +27,27 @@ typedef enum {
     DIAG_I2C_STUCK,         /* I2C bus stuck */
 } diag_fault_t;
 
-/* Fault bitmask for link layer (extend LINK_ERR_*) */
-#define DIAG_ERR_ADC_CH0      (1u << 6)  /* height FL rail fault */
-#define DIAG_ERR_ADC_CH1      (1u << 7)  /* height FR rail fault */
-#define DIAG_ERR_ADC_CH2      (1u << 8)  /* height RL rail fault */
-#define DIAG_ERR_ADC_CH3      (1u << 9)  /* height RR rail fault */
-#define DIAG_ERR_ADC_CH4      (1u << 10) /* pressure FL rail fault */
-#define DIAG_ERR_ADC_CH5      (1u << 11) /* pressure FR rail fault */
-#define DIAG_ERR_ADC_CH6      (1u << 12) /* pressure RL rail fault */
-#define DIAG_ERR_ADC_CH7      (1u << 13) /* pressure RR rail fault */
-#define DIAG_ERR_ADC_CH8      (1u << 14) /* V_CAR rail fault */
-#define DIAG_ERR_ADC_CH9      (1u << 15) /* I_PASM tare fault */
-#define DIAG_ERR_ADC_CH10     (1u << 16) /* I_VALVES tare fault */
-#define DIAG_ERR_ADC_CH11     (1u << 17) /* T_COMPRESSOR rail fault */
-#define DIAG_ERR_ADC_CH12     (1u << 18) /* P_RECEIVER rail fault */
-#define DIAG_ERR_MUX_SEL      (1u << 19) /* MUX select stuck */
-#define DIAG_ERR_BTN_STUCK    (1u << 20) /* physical button stuck */
-#define DIAG_ERR_VALVE_FAULT  (1u << 21) /* valve coil fault */
-#define DIAG_ERR_PASM_FAULT   (1u << 22) /* PASM strut fault */
-#define DIAG_ERR_RAIL_STUCK   (1u << 23) /* power rail stuck on */
-#define DIAG_ERR_I2C_STUCK    (1u << 24) /* I2C bus stuck */
+/* Map cold-start diagnostics onto canonical LINK_ERR_* bits (Appendix C) */
+#include "link.h"
+#define DIAG_ERR_ADC_CH0      LINK_ERR_HEIGHT_RANGE
+#define DIAG_ERR_ADC_CH1      LINK_ERR_HEIGHT_RANGE
+#define DIAG_ERR_ADC_CH2      LINK_ERR_HEIGHT_RANGE
+#define DIAG_ERR_ADC_CH3      LINK_ERR_HEIGHT_RANGE
+#define DIAG_ERR_ADC_CH4      LINK_ERR_PRESS_RANGE
+#define DIAG_ERR_ADC_CH5      LINK_ERR_PRESS_RANGE
+#define DIAG_ERR_ADC_CH6      LINK_ERR_PRESS_RANGE
+#define DIAG_ERR_ADC_CH7      LINK_ERR_PRESS_RANGE
+#define DIAG_ERR_ADC_CH8      LINK_ERR_UNDERVOLTAGE
+#define DIAG_ERR_ADC_CH9      LINK_ERR_PASM_FAULT
+#define DIAG_ERR_ADC_CH10     LINK_ERR_VALVE_RESPONSE
+#define DIAG_ERR_ADC_CH11     LINK_ERR_COMP_TEMP
+#define DIAG_ERR_ADC_CH12     LINK_ERR_PRESS_RANGE
+#define DIAG_ERR_MUX_SEL      LINK_ERR_IO_SHORT_COLD
+#define DIAG_ERR_BTN_STUCK    LINK_ERR_IO_SHORT_COLD
+#define DIAG_ERR_VALVE_FAULT  LINK_ERR_VALVE_RESPONSE
+#define DIAG_ERR_PASM_FAULT   LINK_ERR_PASM_FAULT
+#define DIAG_ERR_RAIL_STUCK   LINK_ERR_POWER_STAGE_STUCK
+#define DIAG_ERR_I2C_STUCK    LINK_ERR_I2C_BUS
 
 void diag_init(void);
 /* Run cold-start diagnostics. Returns true if all critical checks passed.

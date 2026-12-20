@@ -1,0 +1,18 @@
+{
+  "interface_cfg": "interface/stlink.cfg",
+  "target_cfg": "target/stm32g4x.cfg",
+  "transport": "",
+  "svd_file": "C:\\ST\\STM32CubeCLT_1.23.0\\STMicroelectronics_CMSIS_SVD\\STM32G431.svd",
+  "elf_file": "Q:\\VScode_project\\pneumatic_susp\\stm32_firmware\\build\\stm32_firmware_A.elf",
+  "permissions": {
+    "read_only": false,
+    "allow_memory_write": true,
+    "allow_flash": true,
+    "allow_flash_erase": false,
+    "allow_raw_command": true,
+    "flash_allowed_paths": [
+      "Q:\\VScode_project\\pneumatic_susp\\stm32_firmware\\build"
+    ],
+    "flash_max_bytes": 65536
+  }
+}

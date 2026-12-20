@@ -5,6 +5,7 @@
 #include "settings.h"
 #include "valves.h"
 #include "fdcan.h"
+#include "journal.h"
 #include <string.h>
 
 extern uint16_t g_adc[13];
@@ -24,7 +25,7 @@ static const uint8_t s_press_ch[4] = { 6u, 4u, 7u, 5u }; /* FL FR RL RR */
 /* VAG mode pressure measurement timing */
 #define VAG_PRESS_MEASURE_MS   (200u)  /* hold fill valve open to read gallery pressure */
 #define VAG_PRESS_SETTLE_MS    (50u)   /* settle time after opening fill valve */
-#define VAG_UNLOAD_MS          (500u)  /* compressor unload pulse duration */
+#define VAG_PRESS_PERIOD_MS    (3000u) /* refresh cached corner/system pressure */
 
 typedef struct {
     int32_t slew_x10;     /* ramped target, mm x10 */
@@ -47,8 +48,6 @@ typedef struct {
     uint32_t until_ms;      /* phase end time */
     uint16_t press_counts[4]; /* cached pressure readings per corner */
     uint8_t valid[4];       /* which corners have valid readings */
-    uint8_t unload_active;  /* compressor unload in progress */
-    uint32_t unload_until_ms;
 } vag_press_state_t;
 
 static corner_state_t s_st[4];
@@ -57,6 +56,7 @@ static uint8_t s_was_active;
 static uint8_t s_comp_asserted;
 static uint8_t s_slew_init;
 static vag_press_state_t s_vag_press;
+static uint32_t s_vag_press_done_ms;
 
 static int32_t i32_abs(int32_t v)
 {
@@ -192,6 +192,10 @@ static uint8_t vag_pressure_measure(uint32_t now_ms)
 
     switch (s_vag_press.phase) {
     case VAG_PRESS_IDLE:
+        /* Only start when every valve is closed (valve+wait+read+close). */
+        if (valves_eff_a() != 0u || valves_eff_b() != 0u || valves_vag_rx_sampling()) {
+            return 0;
+        }
         /* Start measuring next corner that needs update */
         for (int c = 0; c < 4; c++) {
             if (!s_vag_press.valid[c]) {
@@ -205,6 +209,7 @@ static uint8_t vag_pressure_measure(uint32_t now_ms)
         }
         /* All corners measured */
         s_vag_press.phase = VAG_PRESS_COMPLETE;
+        s_vag_press_done_ms = now_ms;
         return 1;
 
     case VAG_PRESS_OPENING:
@@ -234,27 +239,14 @@ static uint8_t vag_pressure_measure(uint32_t now_ms)
         return 0;
 
     case VAG_PRESS_COMPLETE:
+        if ((uint32_t)(now_ms - s_vag_press_done_ms) >= VAG_PRESS_PERIOD_MS) {
+            memset(s_vag_press.valid, 0, sizeof(s_vag_press.valid));
+            s_vag_press.phase = VAG_PRESS_IDLE;
+            s_vag_press.corner = 0;
+        }
         return 1;
     }
     return 0;
-}
-
-/* VAG mode: unload compressor line after filling (open COMP_A + DUMP_B briefly) */
-static void vag_unload_compressor_line(uint32_t now_ms)
-{
-    if (s_vag_press.unload_active) {
-        if ((int32_t)(now_ms - s_vag_press.unload_until_ms) >= 0) {
-            valves_vag_set(VAG_VALVE_COMP_A, 0);
-            valves_vag_set(VAG_VALVE_DUMP_B, 0);
-            s_vag_press.unload_active = 0;
-        }
-    } else {
-        /* Start unload pulse */
-        valves_vag_set(VAG_VALVE_COMP_A, 1);
-        valves_vag_set(VAG_VALVE_DUMP_B, 1);
-        s_vag_press.unload_active = 1;
-        s_vag_press.unload_until_ms = now_ms + VAG_UNLOAD_MS;
-    }
 }
 
 int16_t control_press_rx_bar_x10(uint16_t raw)
@@ -296,6 +288,12 @@ static uint8_t manual_active(uint8_t c, const buttons_state_t *b)
     }
 }
 
+static uint8_t s_jrn_droop_mask;
+static uint8_t s_jrn_range_mask;
+static uint8_t s_jrn_inval_mask;
+static uint32_t s_uv_since_ms;
+static uint8_t s_uv_low;
+
 void control_poll(uint32_t now_ms, const buttons_state_t *btns)
 {
     if ((uint32_t)(now_ms - s_last_ms) < POLL_MS) {
@@ -303,11 +301,24 @@ void control_poll(uint32_t now_ms, const buttons_state_t *btns)
     }
     uint32_t dt = now_ms - s_last_ms;
     s_last_ms = now_ms;
+    /* Undervoltage monitor: stable <10 V for >5 s raises fault; short cranking
+     * dips (<2 s) are ignored because the timer restarts when Vcar recovers. */
+    if (g_vcar_mv < 10000u) {
+        if (!s_uv_low) {
+            s_uv_low = 1;
+            s_uv_since_ms = now_ms;
+        } else if ((uint32_t)(now_ms - s_uv_since_ms) >= 5000u) {
+            link_error_raise(LINK_ERR_UNDERVOLTAGE);
+        }
+    } else if (g_vcar_mv >= 10500u) {
+        s_uv_low = 0;
+    }
     const settings_t *st = settings_get();
     uint8_t profile = (st->active_profile > 3u) ? 3u : (uint8_t)st->active_profile;
     uint8_t vag = (st->ctrl_flags & SETTINGS_CTRL_VAG_MODE) ? 1u : 0u;
     uint8_t active = (st->calibrated != 0u && g_vcar_mv >= VCAR_MIN_MV &&
-                      compressor_state() != COMP_STATE_FAULT) ? 1u : 0u;
+                      compressor_state() != COMP_STATE_FAULT &&
+                      (link_error_mask() & LINK_ERR_CAT2_SYS_MASK) == 0u) ? 1u : 0u;
     if (!active) {
         if (s_was_active) { /* hand valves back to manual cleanly */
             for (int c = 0; c < 4; c++) {
@@ -335,15 +346,21 @@ void control_poll(uint32_t now_ms, const buttons_state_t *btns)
     int32_t err[4] = { 0, 0, 0, 0 };
     uint8_t ok[4] = { 0, 0, 0, 0 };
     uint8_t any_droop = 0;
+    uint8_t need_drive = 0;
     for (int c = 0; c < 4; c++) {
         if (!settings_calib_corner_valid((uint8_t)c)) {
             link_error_raise(LINK_ERR_CALIB_INVALID);
+            if (!(s_jrn_inval_mask & (1u << c))) {
+                s_jrn_inval_mask |= (uint8_t)(1u << c);
+                journal_log(JEV_CALIB_INVALID, (uint8_t)c, 0u, 0u, 0u, 0u);
+            }
             if (s_st[c].driving) {
                 valves_ctrl_set((corner_t)c, 0, 0);
                 s_st[c].driving = 0;
             }
             continue;
         }
+        s_jrn_inval_mask &= (uint8_t)~(1u << c);
         uint16_t r[3];
         int16_t m[3];
         points_by_raw(st, (uint8_t)c, r, m);
@@ -357,12 +374,17 @@ void control_poll(uint32_t now_ms, const buttons_state_t *btns)
         if (at_extreme && corner_press_x10 <= 5) {
             link_error_raise(LINK_ERR_LIFT_DROOP);
             any_droop = 1;
+            if (!(s_jrn_droop_mask & (1u << c))) {
+                s_jrn_droop_mask |= (uint8_t)(1u << c);
+                journal_log(JEV_LIFT_DROOP, (uint8_t)c, raw, (uint16_t)corner_press_x10, 0u, 0u);
+            }
             if (s_st[c].driving) {
                 valves_ctrl_set((corner_t)c, 0, 0);
                 s_st[c].driving = 0;
             }
             continue;
         }
+        s_jrn_droop_mask &= (uint8_t)~(1u << c);
         /* Range gate: a corner already at a travel extreme is not
          * range-invalid — control must be able to drive it back once
          * the droop ends (lift removed). */
@@ -370,12 +392,17 @@ void control_poll(uint32_t now_ms, const buttons_state_t *btns)
             ((int32_t)raw < (int32_t)r[0] - (int32_t)RANGE_MARGIN ||
              (int32_t)raw > (int32_t)r[2] + (int32_t)RANGE_MARGIN)) {
             link_error_raise(LINK_ERR_HEIGHT_RANGE);
+            if (!(s_jrn_range_mask & (1u << c))) {
+                s_jrn_range_mask |= (uint8_t)(1u << c);
+                journal_log(JEV_HEIGHT_RANGE, (uint8_t)c, raw, r[0], r[2], 0u);
+            }
             if (s_st[c].driving) {
                 valves_ctrl_set((corner_t)c, 0, 0);
                 s_st[c].driving = 0;
             }
             continue;
         }
+        s_jrn_range_mask &= (uint8_t)~(1u << c);
         ok[c] = 1;
         /* SERVICE holds NORMAL + offset only; speed profiles ignored there. */
         int32_t tgt_mm = service_active()
@@ -391,8 +418,9 @@ void control_poll(uint32_t now_ms, const buttons_state_t *btns)
         }
         err[c] = s_st[c].slew_x10 - control_height_mm_x10((uint8_t)c, raw);
     }
-    /* VAG mode: sequence pressure measurements (single sensor in block) */
-    if (vag) {
+    /* VAG mode: measure corner pressure only when control is idle (all corners
+     * within deadband), otherwise measurements would steal the drive pulses. */
+    if (vag && !need_drive) {
         vag_pressure_measure(now_ms);
     }
 
@@ -445,6 +473,9 @@ void control_poll(uint32_t now_ms, const buttons_state_t *btns)
         }
     }
     int32_t db = (int32_t)st->ctrl_deadband_mm * 10;
+    uint8_t meas_busy = (uint8_t)(vag &&
+        ((s_vag_press.phase != VAG_PRESS_IDLE && s_vag_press.phase != VAG_PRESS_COMPLETE) ||
+         valves_vag_rx_sampling()));
     uint8_t any_up = 0;
     for (int c = 0; c < 4; c++) {
         if (!ok[c]) {
@@ -457,6 +488,12 @@ void control_poll(uint32_t now_ms, const buttons_state_t *btns)
         int32_t ax = axle_err[c >> 1];
         uint8_t allow = (i32_abs(err[c]) > db &&
                          (i32_abs(ax) > db || i32_abs(err[c]) > 2 * db)) ? 1u : 0u;
+        if (allow) {
+            need_drive = 1;
+        }
+        if (meas_busy) {
+            allow = 0; /* pressure sample in progress: keep corners closed */
+        }
         uint8_t up = 0;
         uint8_t dn = 0;
         if (allow) {
@@ -495,18 +532,5 @@ void control_poll(uint32_t now_ms, const buttons_state_t *btns)
     } else if (!any_up && s_comp_asserted) {
         compressor_request_set(0);
         s_comp_asserted = 0;
-    }
-    /* VAG mode: compressor unload pulse after RUN->OFF transition */
-    if (vag && s_comp_asserted == 0 && compressor_state() == COMP_STATE_OFF) {
-        static uint8_t s_was_running = 0;
-        uint8_t comp_running = (compressor_state() == COMP_STATE_RUN) ? 1u : 0u;
-        if (s_was_running && !comp_running) {
-            vag_unload_compressor_line(now_ms);
-        }
-        s_was_running = comp_running;
-    }
-    /* VAG mode: handle unload pulse timing */
-    if (vag && s_vag_press.unload_active) {
-        vag_unload_compressor_line(now_ms);
     }
 }

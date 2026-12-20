@@ -162,8 +162,12 @@ void sim_poll(uint32_t now_ms)
         return;
     }
     uint8_t ea = valves_eff_a();
+    uint8_t eb = valves_eff_b();
+    uint8_t vag = (st->ctrl_flags & SETTINGS_CTRL_VAG_MODE) ? 1u : 0u;
+    uint8_t recv_open = (uint8_t)((eb & 0x08u) != 0u); /* GPB3 EXIT_AIR_VAG */
+    uint8_t atmo_open = (uint8_t)((eb & 0x02u) != 0u); /* GPB1 EXIT_AIR_EXTERNAL */
     uint8_t comp_run = (compressor_state() == COMP_STATE_RUN && compressor_valve_a()) ? 1u : 0u;
-    if (comp_run) {
+    if (comp_run && (!vag || recv_open)) {
         s_recv_bar += RECV_FILL_BS * dt;
     }
     s_recv_bar = fclamp(s_recv_bar - 0.01f * dt, 0.0f, RECV_CAP_BAR);
@@ -172,8 +176,16 @@ void sim_poll(uint32_t now_ms)
     uint8_t up[4] = { 0, 0, 0, 0 };
     uint8_t dn[4] = { 0, 0, 0, 0 };
     for (int c = 0; c < 4; c++) {
-        up[c] = (uint8_t)((ea >> (2 * c)) & 1u);
-        dn[c] = (uint8_t)((ea >> (2 * c + 1)) & 1u);
+        if (vag) {
+            /* VAG: corner fill valves are GPA0/2/4/6 (even bits); the
+             * pneumatic direction comes from GPB3 (receiver) / GPB1 (atmo). */
+            uint8_t corner = (uint8_t)((ea >> (2 * c)) & 1u);
+            up[c] = (uint8_t)(corner && recv_open);
+            dn[c] = (uint8_t)(corner && atmo_open);
+        } else {
+            up[c] = (uint8_t)((ea >> (2 * c)) & 1u);
+            dn[c] = (uint8_t)((ea >> (2 * c + 1)) & 1u);
+        }
         float pc = s_c[c].p_bar;
         if (up[c] && s_recv_bar > pc) {
             float frac = (s_recv_bar - pc) / 1.5f;
@@ -214,6 +226,9 @@ void sim_poll(uint32_t now_ms)
         g_adc[s_height_ch[c]] = with_noise(mm_to_raw((uint8_t)c, s_c[c].h_mm));
         g_adc[s_press_ch[c]] = with_noise(bar_to_raw(s_c[c].p_bar, st->press_zero[c], st->press_scale[c]));
     }
-    g_adc[CH_RECEIVER] = with_noise(bar_to_raw(s_recv_bar, st->press_zero_rx, st->press_scale_rx));
+    /* VAG: the single gallery sensor sees receiver pressure only when the
+     * receiver valve GPB3 is open; with it closed the gallery is unpressurised. */
+    float rx_sens_bar = (vag && !recv_open) ? 0.0f : s_recv_bar;
+    g_adc[CH_RECEIVER] = with_noise(bar_to_raw(rx_sens_bar, st->press_zero_rx, st->press_scale_rx));
     g_vcar_mv = 14000u; /* virtual board net: passes Vcar gates on the bench */
 }

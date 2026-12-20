@@ -15,7 +15,9 @@ out/
 !.vscode/launch.json
 !.vscode/tasks.json
 !.vscode/c_cpp_properties.json
+!.vscode/mcp.json
 .idea/
+.mcu-docs/
 *.swp
 *.swo
 *~

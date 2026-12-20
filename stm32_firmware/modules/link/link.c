@@ -8,6 +8,8 @@
 #include "control.h"
 #include "service.h"
 #include "journal.h"
+#include "fdcan.h"
+#include "mpu6050.h"
 #include "delay.h"
 #include "uart3.h"
 #define REG32_LK(addr) (*(volatile uint32_t *)(addr))
@@ -41,6 +43,12 @@
 #define LINK_TYPE_PASM_PROF  (0x3Cu)
 #define LINK_TYPE_JOURNAL_GET (0x3Eu)
 #define LINK_TYPE_JOURNAL_CLR (0x40u)
+#define LINK_TYPE_CAN_CMD    (0x42u)
+#define LINK_TYPE_CAN_CAND   (0x44u)
+#define LINK_TYPE_CAN_ACK    (0x46u)
+#define LINK_TYPE_COMP_FAULT_CLR (0x48u)
+#define LINK_TYPE_VALVE_TEST (0x4Au)
+#define LINK_TYPE_MPU_CALIB  (0x4Cu)
 #define LINK_TYPE_BUTTONS    (0x21u)
 #define UPDATE_MAGIC         (0xB00710ADu)
 
@@ -74,6 +82,11 @@ void link_error_raise(uint32_t bit)
 {
     s_error_mask |= bit;
     s_err_until_ms = s_ms + 5000u;
+}
+
+uint32_t link_error_mask(void)
+{
+    return s_error_mask;
 }
 
 void SysTick_Handler(void)
@@ -268,11 +281,12 @@ void link_poll(void)
                 settings_set_profile_height_mm(s_payload_buf[0], s_payload_buf[1],
                     (int16_t)((uint16_t)s_payload_buf[2] | ((uint16_t)s_payload_buf[3] << 8)));
             }
-        } else if (b == s_crc && s_type == LINK_TYPE_JOURNAL_GET && s_len == 1u) {
+        } else if (b == s_crc && s_type == LINK_TYPE_JOURNAL_GET && (s_len == 1u || s_len == 2u)) {
             uint8_t max = s_payload_buf[0];
-            if (max > 64) max = 64; /* limit per frame */
-            journal_entry_t entries[64];
-            uint8_t n = journal_get_entries(entries, max);
+            uint8_t offset = (s_len == 2u) ? s_payload_buf[1] : 0u;
+            if (max > 7) max = 7; /* 1 + 7*32 fits link payload (240 B) and LEN (uint8) */
+            journal_entry_t entries[7];
+            uint8_t n = journal_get_entries(entries, max, offset);
             uint8_t pl[1 + n * sizeof(journal_entry_t)];
             pl[0] = n;
             for (uint8_t i = 0; i < n; i++) {
@@ -286,11 +300,62 @@ void link_poll(void)
             if (service_active()) { /* SERVICE only */
                 journal_clear();
             }
+        } else if (b == s_crc && s_type == LINK_TYPE_CAN_CMD && s_len >= 1u) {
+            uint8_t cmd = s_payload_buf[0];
+            if (cmd == 1u) {
+                fdcan_obd_start();
+            } else if (cmd == 2u) {
+                fdcan_obd_stop();
+            } else if (cmd == 3u) {
+                fdcan_learn_start();
+            } else if (cmd == 4u) {
+                fdcan_learn_stop();
+            } else if (cmd == 5u && s_len >= 2u) {
+                fdcan_learn_action(s_payload_buf[1]);
+            } else if (cmd == 6u && s_len >= 3u) {
+                uint8_t off = s_payload_buf[1];
+                uint8_t max = s_payload_buf[2];
+                if (max > 8u) max = 8u; /* 2 + 8*26 = 210 B fits link payload */
+                fdcan_candidate_t cands[8];
+                uint8_t n = fdcan_learn_get_candidates_offset(cands, max, off);
+                uint8_t pl[2 + 8 * 26];
+                pl[0] = fdcan_learn_candidates_count();
+                pl[1] = n;
+                uint8_t *q = &pl[2];
+                for (uint8_t i = 0; i < n; i++) {
+                    uint32_t id = cands[i].id;
+                    uint32_t ts = cands[i].timestamp;
+                    q[0] = (uint8_t)id; q[1] = (uint8_t)(id >> 8);
+                    q[2] = (uint8_t)(id >> 16); q[3] = (uint8_t)(id >> 24);
+                    q[4] = cands[i].ide;
+                    q[5] = cands[i].dlc;
+                    for (int k = 0; k < 8; k++) q[6 + k] = cands[i].data[k];
+                    for (int k = 0; k < 8; k++) q[14 + k] = cands[i].changed[k];
+                    q[22] = (uint8_t)ts; q[23] = (uint8_t)(ts >> 8);
+                    q[24] = (uint8_t)(ts >> 16); q[25] = (uint8_t)(ts >> 24);
+                    q += 26;
+                }
+                send_frame_pl(s_seq, LINK_TYPE_CAN_CAND, pl, (uint8_t)(2u + (uint32_t)n * 26u));
+            } else if (cmd == 7u && s_len >= 7u) {
+                uint16_t scale = (uint16_t)((uint16_t)s_payload_buf[5] | ((uint16_t)s_payload_buf[6] << 8));
+                bool ok = fdcan_bind_candidate(s_payload_buf[1], (fdcan_bind_fn_t)s_payload_buf[2],
+                                               s_payload_buf[3], s_payload_buf[4], scale);
+                uint8_t ack[2] = { 7u, ok ? 1u : 0u };
+                send_frame_pl(s_seq, LINK_TYPE_CAN_ACK, ack, 2u);
+            } else if (cmd == 8u && s_len >= 3u) {
+                fdcan_obd_set_period((uint16_t)((uint16_t)s_payload_buf[1] | ((uint16_t)s_payload_buf[2] << 8)));
+            }
+        } else if (b == s_crc && s_type == LINK_TYPE_COMP_FAULT_CLR && s_len == 0u) {
+            compressor_fault_clear();
         } else if (b == s_crc && s_type == LINK_TYPE_PASM && s_len == 2u) {
             pasm_set_duty(s_payload_buf[0], s_payload_buf[1]);
         } else if (b == s_crc && s_type == LINK_TYPE_VALVES && s_len == 2u) {
             /* payload captured in s_payload_buf via ST_PAYLOAD accumulation below */
             valves_remote_set(s_payload_buf[0], s_payload_buf[1]);
+        } else if (b == s_crc && s_type == LINK_TYPE_VALVE_TEST && s_len == 2u) {
+            valves_test_set(s_payload_buf[0], s_payload_buf[1]);
+        } else if (b == s_crc && s_type == LINK_TYPE_MPU_CALIB && s_len == 0u) {
+            mpu6050_calib_restart();
         } else if (b == s_crc && s_type == LINK_TYPE_PING && s_len == 0u) {
             if (s_started == 0u) {
                 s_started = 1u;
@@ -298,7 +363,7 @@ void link_poll(void)
             }
             s_last_ping_ms = s_ms;
             {
-                uint8_t pl[160];
+                uint8_t pl[200];
                 pl[0] = g_btn_a;
                 pl[1] = g_btn_b;
                 pl[2] = valves_eff_a();
@@ -353,6 +418,40 @@ void link_poll(void)
                     pl[p++] = (uint8_t)(st->ctrl_ramp_mm_s >> 8);
                     pl[p++] = service_active() ? 1u : 0u; /* @151 SERVICE mode */
                     pl[p++] = (st->ctrl_flags & SETTINGS_CTRL_VAG_MODE) ? 1u : 0u; /* @152 VAG mode */
+                    /* F5 extension @153: CAN status */
+                    pl[p++] = (uint8_t)fdcan_source(); /* @153 source */
+                    pl[p++] = fdcan_bus_ok() ? 1u : 0u; /* @154 bus ok */
+                    {
+                        uint16_t spd = fdcan_speed_kmh();
+                        uint16_t rpm = fdcan_rpm();
+                        uint32_t rx = fdcan_rx_count();
+                        uint32_t tx = fdcan_tx_count();
+                        uint32_t err = fdcan_err_count();
+                        pl[p++] = (uint8_t)spd; pl[p++] = (uint8_t)(spd >> 8); /* @155 */
+                        pl[p++] = (uint8_t)rpm; pl[p++] = (uint8_t)(rpm >> 8); /* @157 */
+                        for (int k = 0; k < 4; k++) pl[p++] = (uint8_t)(rx >> (8 * k)); /* @159 */
+                        for (int k = 0; k < 4; k++) pl[p++] = (uint8_t)(tx >> (8 * k)); /* @163 */
+                        for (int k = 0; k < 4; k++) pl[p++] = (uint8_t)(err >> (8 * k)); /* @167 */
+                    }
+                    pl[p++] = fdcan_learn_active() ? 1u : 0u; /* @171 */
+                    pl[p++] = fdcan_learn_candidates_count(); /* @172 */
+                    {
+                        uint32_t em = s_error_mask; /* @173 full 32-bit error mask */
+                        for (int k = 0; k < 4; k++) pl[p++] = (uint8_t)(em >> (8 * k));
+                    }
+                    {
+                        uint16_t ic = valves_avg_current_ma(); /* @177 I_VALVES avg mA */
+                        pl[p++] = (uint8_t)ic; pl[p++] = (uint8_t)(ic >> 8);
+                    }
+                    {
+                        mpu6050_result_t m; /* @179 MPU-6050: roll/pitch/|a|/flags */
+                        mpu6050_get(&m);
+                        pl[p++] = (uint8_t)m.roll_x10; pl[p++] = (uint8_t)(m.roll_x10 >> 8);
+                        pl[p++] = (uint8_t)m.pitch_x10; pl[p++] = (uint8_t)(m.pitch_x10 >> 8);
+                        pl[p++] = (uint8_t)m.acc_mg; pl[p++] = (uint8_t)(m.acc_mg >> 8);
+                        pl[p++] = (uint8_t)((m.online ? 1u : 0u) | (m.valid ? 2u : 0u));
+                        pl[p++] = (uint8_t)m.irq_count; pl[p++] = (uint8_t)(m.irq_count >> 8);
+                    }
                     send_frame_pl(s_seq, LINK_TYPE_PONG, pl, p);
                 }
             }

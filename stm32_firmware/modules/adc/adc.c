@@ -31,7 +31,9 @@
 /* BTS6143D IS sense: R_sense = 100 Ohm, k_IL = 2000.
  * I_load(mA) = counts * 3300 / 4095 / 100 * 2000 = counts * 161.1
  * We'll use 161 mA/count as starting coeff; calibrate per board. */
-#define IS_COUNTS_TO_MA (161u)
+/* k_ILIS typ 10000, R_sense = 3.6 kOhm (R23/R32): 2.24 mA per ADC count. */
+#define IS_MA_PER_COUNT_NUM (224u)
+#define IS_MA_PER_COUNT_DEN (100u)
 static int16_t s_ipasm_offset = 0;
 static int16_t s_ivalves_offset = 0;
 
@@ -142,18 +144,22 @@ void adc_current_tare(void)
     s_ivalves_offset = (int16_t)adc_mux_read(10);
 }
 
+uint16_t adc_is_ma_from_counts(uint32_t counts)
+{
+    uint32_t ma = (counts * IS_MA_PER_COUNT_NUM) / IS_MA_PER_COUNT_DEN;
+    return (uint16_t)(ma > 65535u ? 65535u : ma);
+}
+
 uint16_t adc_ipasm_ma(void)
 {
     int32_t counts = (int32_t)adc_mux_read(9) - (int32_t)s_ipasm_offset;
     if (counts < 0) counts = 0;
-    uint32_t ma = (uint32_t)counts * IS_COUNTS_TO_MA;
-    return (uint16_t)(ma > 65535u ? 65535u : ma);
+    return adc_is_ma_from_counts((uint32_t)counts);
 }
 
 uint16_t adc_ivalves_ma(void)
 {
     int32_t counts = (int32_t)adc_mux_read(10) - (int32_t)s_ivalves_offset;
     if (counts < 0) counts = 0;
-    uint32_t ma = (uint32_t)counts * IS_COUNTS_TO_MA;
-    return (uint16_t)(ma > 65535u ? 65535u : ma);
+    return adc_is_ma_from_counts((uint32_t)counts);
 }

@@ -11,6 +11,9 @@ extern uint16_t g_vcar_mv;
 /* BKP SRAM enable: RCC_APB1ENR1 PWR + PWR_CR1 DBP + RCC_AHB2ENR SRAM2? 
  * STM32G4: BKP SRAM at 0x40002C00 (4 KB), enabled via PWR_CR1 DBP.
  * We just write directly - it's always on if VBAT present. */
+#if JOURNAL_BKP_SRAM_BASE == 0x40002C00u
+#error "STM32G431 has no backup SRAM at 0x40002C00 (access bus-faults); use CCMSRAM_BASE"
+#endif
 #define JOURNAL_BKP_PTR   (JOURNAL_BKP_SRAM_BASE + 0x000u)  /* head index (uint8_t) */
 #define JOURNAL_BKP_COUNT (JOURNAL_BKP_SRAM_BASE + 0x001u)  /* count (uint8_t) */
 #define JOURNAL_BKP_DATA  (JOURNAL_BKP_SRAM_BASE + 0x004u)  /* entries start (aligned) */
@@ -34,12 +37,9 @@ static journal_entry_t *bkp_entries(void) { return (journal_entry_t *)JOURNAL_BK
 
 void journal_init(void)
 {
-    /* Enable PWR clock + backup domain access */
-    REG32(0x40021058u) |= (1u << 28);  /* RCC_APB1ENR1 PWREN */
-    REG32(0x40007000u + 0x04u) |= (1u << 8);  /* PWR_CR1 DBP */
-
     uint8_t cnt = *bkp_count();
-    if (cnt > JOURNAL_MAX_ENTRIES) {
+    uint8_t head = *bkp_head();
+    if (cnt > JOURNAL_MAX_ENTRIES || head >= JOURNAL_MAX_ENTRIES) {
         /* Corrupted - reset */
         *bkp_head() = 0;
         *bkp_count() = 0;
@@ -67,7 +67,7 @@ void journal_log(journal_event_t ev,
                  uint8_t corner,
                  uint16_t d0, uint16_t d1, uint16_t d2, uint16_t d3)
 {
-    uint8_t head = *bkp_head();
+    uint8_t head = (uint8_t)(*bkp_head() % JOURNAL_MAX_ENTRIES);
     uint8_t cnt = *bkp_count();
     journal_entry_t *entries = bkp_entries();
 
@@ -94,15 +94,17 @@ void journal_log(journal_event_t ev,
     }
 }
 
-uint8_t journal_get_entries(journal_entry_t *out, uint8_t max)
+uint8_t journal_get_entries(journal_entry_t *out, uint8_t max, uint8_t offset)
 {
     uint8_t head = *bkp_head();
     uint8_t cnt = *bkp_count();
     journal_entry_t *entries = bkp_entries();
 
-    uint8_t n = (cnt < max) ? cnt : max;
+    if (offset >= cnt) return 0;
+    uint8_t avail = (uint8_t)(cnt - offset);
+    uint8_t n = (avail < max) ? avail : max;
     for (uint8_t i = 0; i < n; i++) {
-        uint8_t idx = (head + JOURNAL_MAX_ENTRIES - 1u - i) % JOURNAL_MAX_ENTRIES;
+        uint8_t idx = (head + JOURNAL_MAX_ENTRIES - 1u - (offset + i)) % JOURNAL_MAX_ENTRIES;
         out[i] = entries[idx];
     }
     return n;

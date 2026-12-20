@@ -23,6 +23,7 @@ void fdcan_poll(uint32_t now_ms);
 void fdcan_obd_start(void);          /* enable periodic PID requests */
 void fdcan_obd_stop(void);           /* disable polling */
 bool fdcan_obd_active(void);
+void fdcan_obd_set_period(uint16_t ms); /* poll period ms, clamped 100..5000 */
 
 /* Direct CAN learn mode */
 void fdcan_learn_start(void);        /* start passive sniff */
@@ -52,6 +53,8 @@ typedef struct {
 
 /* Get learn candidates (filled during action) */
 uint8_t fdcan_learn_get_candidates(fdcan_candidate_t *out, uint8_t max);
+uint8_t fdcan_learn_candidates_count(void);
+uint8_t fdcan_learn_get_candidates_offset(fdcan_candidate_t *out, uint8_t max, uint8_t offset);
 
 /* Bind a candidate to a function (speed, rpm, door, handbrake, ignition) */
 typedef enum {

@@ -242,7 +242,7 @@ static bool diag_test_valve_outputs(void)
 
         uint16_t current = adc_mux_read(MUX_CH_IVALVES);
         uint16_t delta = (current > tare) ? (current - tare) : 0;
-        uint16_t ma = delta * 161; /* IS_COUNTS_TO_MA */
+        uint16_t ma = adc_is_ma_from_counts(delta);
 
         if (ma < VALVE_COIL_MIN_MA) {
             link_error_raise(DIAG_ERR_VALVE_FAULT);
@@ -278,7 +278,7 @@ static bool diag_test_pasm_outputs(void)
 
         uint16_t current = adc_mux_read(MUX_CH_IPASM);
         uint16_t delta = (current > tare) ? (current - tare) : 0;
-        uint16_t ma = delta * 161;
+        uint16_t ma = adc_is_ma_from_counts(delta);
 
         if (ma < PASM_STRUT_MIN_MA) {
             link_error_raise(DIAG_ERR_PASM_FAULT);

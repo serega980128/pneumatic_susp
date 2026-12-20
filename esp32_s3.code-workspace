@@ -1,0 +1,24 @@
+{
+  "folders": [
+    {
+      "path": "esp32_firmware",
+      "name": "ESP32-S3 firmware"
+    }
+  ],
+  "settings": {
+    "chat.useAgentsMdFile": true,
+    "idf.currentSetup": "C:\\esp\\v6.1.1\\esp-idf",
+    "idf.port": "COM9",
+    "idf.openOcdConfigs": [
+      "board/esp32s3-builtin.cfg"
+    ],
+    "idf.customExtraVars": {},
+    "cmake.sourceDirectory": "Q:/VScode_project/pneumatic_susp/esp32_firmware",
+    "clangd.path": "C:\\Espressif\\tools\\esp-clangd\\esp-21.1.3_20260408\\esp-clangd\\bin\\clangd.exe",
+    "clangd.arguments": [
+      "--background-index",
+      "--query-driver=**",
+      "--compile-commands-dir=Q:/VScode_project/pneumatic_susp/esp32_firmware/build"
+    ]
+  }
+}
