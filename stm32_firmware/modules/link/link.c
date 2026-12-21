@@ -49,6 +49,7 @@
 #define LINK_TYPE_COMP_FAULT_CLR (0x48u)
 #define LINK_TYPE_VALVE_TEST (0x4Au)
 #define LINK_TYPE_MPU_CALIB  (0x4Cu)
+#define LINK_TYPE_PWM_CFG    (0x4Eu)
 #define LINK_TYPE_BUTTONS    (0x21u)
 #define UPDATE_MAGIC         (0xB00710ADu)
 
@@ -356,6 +357,9 @@ void link_poll(void)
             valves_test_set(s_payload_buf[0], s_payload_buf[1]);
         } else if (b == s_crc && s_type == LINK_TYPE_MPU_CALIB && s_len == 0u) {
             mpu6050_calib_restart();
+        } else if (b == s_crc && s_type == LINK_TYPE_PWM_CFG && s_len == 3u) {
+            uint16_t f = (uint16_t)(s_payload_buf[0] | ((uint16_t)s_payload_buf[1] << 8));
+            valves_pwm_config(f, s_payload_buf[2]);
         } else if (b == s_crc && s_type == LINK_TYPE_PING && s_len == 0u) {
             if (s_started == 0u) {
                 s_started = 1u;

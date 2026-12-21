@@ -39,11 +39,13 @@ extern uint16_t g_adc[13];
  * normal hold 70 % (OFF 1.2 ms) keeps manual valves quiet; while the compressor
  * runs the large receiver valve needs more holding force or it hammers under
  * flow -> boost hold 85 % (OFF 600 us, still > toff max). */
-#define PWM_STEPS            (20u)  /* 250 Hz PWM, 20 steps of 200 us (TIM7 @5 kHz) */
+#define PWM_STEPS            (20u)  /* 350 Hz PWM, 20 steps of 143 us (TIM7 @7 kHz) */
 #define PWM_PULL_STEPS       (20u)  /* 100 % */
-#define PWM_HOLD_STEPS       (14u)  /* 70 % */
-#define PWM_HOLD_BOOST_STEPS (17u)  /* 85 % during compressor run */
-#define PWM_ISR_ARR          (3199u) /* 16 MHz / 3200 = 5 kHz */
+#define PWM_HOLD_STEPS       (8u)   /* 40 %: min reliable with freewheel diodes (35% borderline, 30% drops) */
+#define PWM_HOLD_BOOST_STEPS (9u)   /* 45 % during compressor run */
+#define PWM_ISR_ARR          (2284u) /* 16 MHz / 2285 = 7.002 kHz */
+static uint8_t s_pwm_hold_steps = PWM_HOLD_STEPS;
+static uint8_t s_pwm_boost_steps = PWM_HOLD_BOOST_STEPS;
 #define T_PULL_MS       (300u) /* 300 ms pull-in window */
 
 static mcp23017_t s_valves;
@@ -637,6 +639,25 @@ static void valves_current_retrigger(void)
     s_icur_ovc_since = 0;
 }
 
+void valves_pwm_config(uint16_t freq_hz, uint8_t hold_steps)
+{
+    if (hold_steps == 0u) {
+        /* reset to defaults: 350 Hz, hold 40/45 % */
+        freq_hz = 350u;
+        s_pwm_hold_steps = PWM_HOLD_STEPS;
+        s_pwm_boost_steps = PWM_HOLD_BOOST_STEPS;
+    } else {
+        if (hold_steps > PWM_STEPS) hold_steps = PWM_STEPS;
+        s_pwm_hold_steps = hold_steps;
+        s_pwm_boost_steps = hold_steps;
+    }
+    if (freq_hz < 50u) freq_hz = 50u;
+    if (freq_hz > 1000u) freq_hz = 1000u;
+    uint32_t arr = 16000000u / ((uint32_t)freq_hz * PWM_STEPS);
+    if (arr < 16u) arr = 16u;
+    TIM7_ARR = (uint16_t)(arr - 1u);
+}
+
 void valves_pwm_peak_hold_init(void)
 {
     RCC_AHB2ENR |= (1u << 2);    /* GPIOC clock */
@@ -685,9 +706,9 @@ void valves_pwm_peak_hold_poll(void)
             valves_current_retrigger();
         } else if ((int32_t)(now - s_pull_until_ms) >= 0) {
             if (compressor_permit() || compressor_valve_a()) {
-                s_pwm_duty = PWM_HOLD_BOOST_STEPS; /* 85%: receiver valve under flow */
+                s_pwm_duty = s_pwm_boost_steps; /* 85%: receiver valve under flow */
             } else {
-                s_pwm_duty = PWM_HOLD_STEPS; /* 70% normal hold */
+                s_pwm_duty = s_pwm_hold_steps; /* 70% normal hold */
             }
         }
     } else {

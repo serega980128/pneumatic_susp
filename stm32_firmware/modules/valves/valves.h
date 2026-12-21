@@ -46,6 +46,7 @@ void valves_vag_set(vag_valve_t v, uint8_t on);
 void valves_vag_all_off(void);
 void valves_pwm_peak_hold_init(void); /* PC5 software PWM (TIM7 ISR) for BTS6143D rail */
 void valves_pwm_peak_hold_poll(void); /* manages 100% pull window + hold duty */
+void valves_pwm_config(uint16_t freq_hz, uint8_t hold_steps); /* runtime tuning; hold_steps=0 resets */
 uint16_t valves_avg_current_ma(void); /* filtered I_VALVES average, mA */
 void valves_current_sample(uint16_t raw_counts); /* raw mux ch10 sample hook */
 
